@@ -174,10 +174,26 @@ describe("admin order review modal", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     await waitFor(() => expect(screen.getByRole("button", { name: /GGN-00000114/ })).toHaveClass("row-approved"));
     expect(stageCount(/Awaiting approval/)).toHaveTextContent("0");
-    expect(stageCount(/Confirmed/)).toHaveTextContent("1");
+    expect(stageCount(/Ready to pack/)).toHaveTextContent("1");
     const summary = screen.getByRole("region", { name: "Queue health" });
     expect(within(summary).getByText("₹0")).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole("button", { name: /GGN-00000114/ })).not.toBeInTheDocument());
+  });
+
+  it("submits changed quantities together with approval when correcting a routed order", async () => {
+    placed = [{ ...placedOrder, commercialSnapshot: {
+      ...placedOrder.commercialSnapshot, routing: { destination: "OUTSIDE_INDORE" },
+    } }];
+    renderOrders();
+    const dialog = await openReview();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Edit quantities or note" }));
+    fireEvent.change(within(dialog).getByRole("spinbutton", { name: /Basmati Rice/ }), { target: { value: "5" } });
+    fireEvent.change(within(dialog).getByLabelText("Order note"), { target: { value: "Approved revised quantity" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save and approve" }));
+    await waitFor(() => expect(mocks.approve).toHaveBeenCalledExactlyOnceWith("order-114", {
+      remarks: "Approved revised quantity",
+      items: [{ orderItemId: "line-rice", qtyOrdered: 5 }],
+    }));
   });
 
   it("rejects through the canonical action and removes the order from awaiting approval", async () => {
@@ -234,7 +250,7 @@ describe("admin order review modal", () => {
     expect(screen.getByRole("dialog", { name: "GGN-00000114" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /GGN-00000114/ })).toHaveClass("row-awaiting");
     expect(stageCount(/Awaiting approval/)).toHaveTextContent("1");
-    expect(stageCount(/Confirmed/)).toHaveTextContent("0");
+    expect(stageCount(/Ready to pack/)).toHaveTextContent("0");
     expect(mocks.approve).toHaveBeenCalledTimes(1);
   });
 

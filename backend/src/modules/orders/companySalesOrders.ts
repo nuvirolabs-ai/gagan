@@ -2,6 +2,7 @@ import { Prisma, SalesOrderCompany } from "@prisma/client";
 import { z } from "zod";
 import { snapshot, type CommercialSnapshot } from "../commercial/service";
 import type { DynamicFreeGoodsItem } from "../schemes/dynamicSchemeEngine";
+import { configuredRoutingClass, type RoutingProduct } from "../commercial/routing";
 
 export class CompanySalesOrderError extends Error {
   constructor(public readonly code: string) {
@@ -74,10 +75,10 @@ export function promotionOrderItem(item: DynamicFreeGoodsItem, routing: Commerci
 
 export function hasStaleLaxmiRouting(
   routing: CommercialSnapshot["routing"],
-  variants: { id: string; routingClass: string | null }[],
+  variants: { id: string; routingClass: string | null; product?: RoutingProduct }[],
 ) {
   if (routing?.destination !== "OUTSIDE_INDORE") return false;
-  const laxmi = new Set(variants.filter(variant => variant.routingClass === "LAXMI_TOOR").map(variant => variant.id));
+  const laxmi = new Set(variants.filter(variant => configuredRoutingClass(variant) === "LAXMI_TOOR").map(variant => variant.id));
   return routing.lines.some(line => laxmi.has(line.variantId) &&
     (line.routingClass !== "LAXMI_TOOR" || line.entity !== "jain_traders" || Number(line.contributionBags) !== 0));
 }
@@ -143,7 +144,7 @@ export async function assignCompanyDispatch(
     where: { id: orderId },
     select: {
       commercialSnapshot: true,
-      items: { select: { variant: { select: { id: true, routingClass: true } } } },
+      items: { select: { variant: { select: { id: true, routingClass: true, product: { select: { name: true, sapMaterialId: true, catalogKey: true } } } } } },
     },
   });
   if (hasStaleLaxmiRouting(snapshot(order.commercialSnapshot)?.routing, order.items.map(item => item.variant))) {

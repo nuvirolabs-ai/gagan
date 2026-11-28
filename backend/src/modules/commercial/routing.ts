@@ -3,6 +3,16 @@ import { Prisma } from "@prisma/client";
 export type RoutingClass = "LAXMI_TOOR" | "INSTANT_MIX" | "OTHER";
 export type RoutingEntity = "jain_traders" | "padam_international";
 
+export const LAXMI_LPP_PRODUCT_KEY = "real-catalogue:product:c6b7706f00f9c8bf7346168c19b37fd0b778ac5c85e8deb007e11a07f76a3f27";
+export type RoutingProduct = { catalogKey: string | null; sapMaterialId: string | null; name: string };
+
+export function configuredRoutingClass(variant: { routingClass: string | null; product?: RoutingProduct }) {
+  const product = variant.product;
+  const approvedToor = product?.catalogKey === LAXMI_LPP_PRODUCT_KEY ||
+    (product?.sapMaterialId === "SAP-LAXMILPPTOORDAL" && product.name === "Laxmi LPP Toor Dal");
+  return approvedToor ? "LAXMI_TOOR" : variant.routingClass;
+}
+
 export type RoutingErrorCode =
   | "ROUTING_DESTINATION_REQUIRED"
   | "ROUTING_CLASS_REQUIRED"

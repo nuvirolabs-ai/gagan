@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "../../lib/prisma";
 import { calculateCommercialQuote, CommercialQuoteLine, ManagerFreight } from "../../lib/commercialQuote";
-import { resolveSalesOrderAllocation, RoutingPolicyError, SalesOrderRoutingPlan } from "./routing";
+import { configuredRoutingClass, resolveSalesOrderAllocation, RoutingPolicyError, SalesOrderRoutingPlan, type RoutingProduct } from "./routing";
 import { attributeInvoiceOutstanding } from "../finance/entityAttribution";
 
 export type CommercialSnapshot = ReturnType<typeof calculateCommercialQuote> & {
@@ -41,9 +41,9 @@ export function normalizedLines(items: {variantId: string; qty: number}[]) {
 export function commercialRouting(
   retailer: { deliveryCity: string | null; shopAddress: string; addressLine2: string | null; pincode: string | null },
   items: { variantId: string; qty: number }[],
-  variants: { id: string; routingClass: string | null; routingBagEquivalent: Prisma.Decimal | null; unitWeightKg: Prisma.Decimal; unitsPerCase: number }[],
+  variants: { id: string; routingClass: string | null; routingBagEquivalent: Prisma.Decimal | null; unitWeightKg: Prisma.Decimal; unitsPerCase: number; product?: RoutingProduct }[],
 ) {
-  if (variants.every(variant => variant.routingClass === null)) return undefined;
+  if (variants.every(variant => configuredRoutingClass(variant) === null)) return undefined;
 
   const byId = new Map(variants.map(variant => [variant.id, variant]));
   try {
@@ -51,11 +51,12 @@ export function commercialRouting(
       destinationCity: retailer.deliveryCity,
       lines: items.map(item => {
         const variant = byId.get(item.variantId)!;
+        const routingClass = configuredRoutingClass(variant);
         return {
           variantId: variant.id,
           quantity: item.qty,
-          routingClass: variant.routingClass,
-          routingBagEquivalent: variant.routingBagEquivalent,
+          routingClass,
+          routingBagEquivalent: routingClass === "LAXMI_TOOR" ? null : variant.routingBagEquivalent,
           caseWeightKg: variant.unitWeightKg.mul(variant.unitsPerCase),
         };
       }),

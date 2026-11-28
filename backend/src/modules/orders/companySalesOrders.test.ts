@@ -446,6 +446,26 @@ describe("company order lifecycle", () => {
     expect(audit.metadata).toMatchObject({ previousSnapshot: before.commercialSnapshot });
   });
 
+  it("routes the verified Laxmi identity as Jain despite an outdated pack code", async () => {
+    await setDestination(outside);
+    const variantId = variants.get("LT")!;
+    const variant = await prisma.variant.findUniqueOrThrow({ where: { id: variantId }, include: { product: true } });
+    await prisma.product.update({
+      where: { id: variant.productId }, data: { name: "Laxmi LPP Toor Dal", sapMaterialId: "SAP-LAXMILPPTOORDAL" },
+    });
+    await prisma.variant.update({ where: { id: variantId }, data: { routingClass: "OTHER", routingBagEquivalent: 1 } });
+    try {
+      const orderId = await submit("LT:6", await quote("LT:6"));
+      const [document] = await readCompanyOrders(orderId);
+      expect(document.company).toBe(JT);
+      const stored = await prisma.order.findUniqueOrThrow({ where: { id: orderId } });
+      expect(stored.commercialSnapshot).toMatchObject({ quote: { routing: { eligibleContributionBags: "0.000" } } });
+    } finally {
+      await prisma.product.update({ where: { id: variant.productId }, data: { name: variant.product.name, sapMaterialId: variant.product.sapMaterialId } });
+      await prisma.variant.update({ where: { id: variantId }, data: { routingClass: "LAXMI_TOOR", routingBagEquivalent: null } });
+    }
+  });
+
   it("keeps legacy financial edits behind the routed amendment path", async () => {
     await setDestination(outside);
     const input = "R:4";

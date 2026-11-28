@@ -336,7 +336,7 @@ export function createFleetRunsRouter() {
           where: { id: { in: orderIds } },
           select: {
             commercialSnapshot: true,
-            items: { select: { variant: { select: { id: true, routingClass: true } } } },
+            items: { select: { variant: { select: { id: true, routingClass: true, product: { select: { name: true, sapMaterialId: true, catalogKey: true } } } } } },
           },
         });
         if (orders.some(order => hasStaleLaxmiRouting(snapshot(order.commercialSnapshot)?.routing, order.items.map(item => item.variant)))) {

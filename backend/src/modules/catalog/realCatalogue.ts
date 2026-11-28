@@ -4,6 +4,7 @@ import fs from "node:fs";
 import * as XLSX from "xlsx";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { internalStagingInventoryEnabled } from "../inventory/inventoryService";
+import { LAXMI_LPP_PRODUCT_KEY } from "../commercial/routing";
 
 export const REAL_CATALOGUE_VERSION = "sku-wise-item-list-2026-09-16-v1";
 export const REAL_CATALOGUE_SOURCE_FILE = "SKU WISE ITEM LIST – 16-09-26-UPDATED.xlsx";
@@ -418,7 +419,7 @@ function deriveRecord(source: RealCatalogueRecord["source"], sourceRows: number[
   const brand = identity(source.brandName);
   // The owner-reviewed Laxmi LPP Toor Dal packs share this product identity.
   // Other Laxmi Toor identities require a reviewed routing class.
-  const reviewedLaxmiToor = productKey === "real-catalogue:product:c6b7706f00f9c8bf7346168c19b37fd0b778ac5c85e8deb007e11a07f76a3f27";
+  const reviewedLaxmiToor = productKey === LAXMI_LPP_PRODUCT_KEY;
   const possibleLaxmiToor = brand === "LAXMI" && /\bTOOR\b/.test(identity(`${source.groupName} ${label}`));
   let routingClass: RealCatalogueRecord["routingClass"] = "OTHER";
   if (reviewedLaxmiToor) routingClass = "LAXMI_TOOR";

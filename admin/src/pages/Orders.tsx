@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { api, inr } from "../api";
+import { api, inr, type RoutingOrderEdit } from "../api";
 import { Breakdown } from "./Commercial";
 import { formatOrderRef } from "../orderRef";
 import PodModal from "../components/PodModal";
@@ -11,6 +11,7 @@ import { ageHours, ageLabel } from "../components/operationalUtils";
 import { orderCreatedAtLabel, orderSourceLabel } from "../orderAttribution";
 import { billingInvoiceLabel, billingInvoiceReference, type BillingInvoice } from "../invoiceDocument";
 import { explain } from "../errorCopy";
+import { useAuth } from "../useAuth";
 import WarehouseOrdersPage from "./WarehouseOrders";
 import {
   NEXT_ACTION,
@@ -91,6 +92,37 @@ function IssuedBillingRecords({ order, onError }: { order: { id: string; invoice
       </ul>
     </section>
   );
+}
+
+function OrderApprovalEdit({ order, busy, onSave }: {
+  order: any;
+  busy: boolean;
+  onSave: (edit: RoutingOrderEdit) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [quantities, setQuantities] = useState<Record<string, string>>({});
+  const [remarks, setRemarks] = useState(order.remarks ?? "");
+  const paidItems = (order.items ?? []).filter((item: any) => !item.commercialSnapshot?.isFreeItem);
+  if (!open) return <button type="button" className="button secondary compact" disabled={busy} onClick={() => setOpen(true)}>Edit quantities or note</button>;
+  return <form className="order-hold-draft" onSubmit={event => {
+    event.preventDefault();
+    const items = Object.entries(quantities).map(([orderItemId, quantity]) => ({ orderItemId, qtyOrdered: Number(quantity) }));
+    onSave({ remarks, ...(items.length ? { items } : {}) });
+  }}>
+    {paidItems.map((item: any) => (
+      <label key={item.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+        <span>{item.variant?.product?.name ?? "Item"} {item.variant?.unitSize ?? ""}</span>
+        <input type="number" required min={1} max={2147483647} step={1} disabled={busy}
+          style={{ width: "7ch" }} value={quantities[item.id] ?? item.qtyOrdered}
+          onChange={event => setQuantities(previous => ({ ...previous, [item.id]: event.target.value }))} />
+      </label>
+    ))}
+    <label>Order note <textarea maxLength={1000} disabled={busy} value={remarks} onChange={event => setRemarks(event.target.value)} /></label>
+    <div className="row">
+      <button type="submit" className="button primary compact" disabled={busy}>{busy ? "Saving…" : order.status === "placed" ? "Save and approve" : "Save changes"}</button>
+      <button type="button" className="button ghost compact" disabled={busy} onClick={() => setOpen(false)}>Cancel edit</button>
+    </div>
+  </form>;
 }
 
 export type DuplicateMatch = {
@@ -236,6 +268,8 @@ let cachedAdminWarehouses: Array<{ code: string; name: string; city: string }> =
 ];
 
 function AdminOrders() {
+  const { permissions } = useAuth();
+  const canEditRouting = permissions?.some(permission => ["staff.manage", "collection.confirm", "approval.second_invoice", "financial.correct"].includes(permission));
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedTab = searchParams.get("status");
   const [tab, setTab] = useState(TABS.some((item) => item.key === requestedTab) ? requestedTab! : "placed");
@@ -685,7 +719,7 @@ function AdminOrders() {
       setHoldFor(null);
       window.requestAnimationFrame(() => focusQueueElement(id));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Action failed");
+      setError(explain(err, "Action failed"));
     } finally {
       inFlight.current = false;
       setBusyId(null);
@@ -1207,7 +1241,18 @@ function AdminOrders() {
         error={error}
         onClose={() => closeReview(reviewOrder.id)}
         onOpenDetails={() => openDetails(reviewOrder)}
-        actions={actionControls(reviewOrder, "review")}
+        actions={<>
+          {actionControls(reviewOrder, "review")}
+          {canEditRouting && ["placed", "confirmed"].includes(reviewOrder.status)
+            && (reviewOrder.commercialSnapshot?.quote ?? reviewOrder.commercialSnapshot)?.routing
+            && <OrderApprovalEdit key={reviewOrder.id} order={reviewOrder} busy={busyId === reviewOrder.id} onSave={edit => {
+              if (reviewOrder.status === "placed") {
+                void act(reviewOrder.id, "approve", () => api.approve(reviewOrder.id, edit), "Order updated and approved");
+              } else {
+                void act(reviewOrder.id, "approve", () => api.editOrder(reviewOrder.id, { routing: edit }), "Order updated");
+              }
+            }} />}
+        </>}
         duplicateInfo={duplicateMap.get(reviewOrder.id)}
         onCancelDuplicate={async (orderId, remarks) => {
           await api.reject(orderId, remarks);

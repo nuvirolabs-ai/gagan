@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { Prisma } from "@prisma/client";
 import { asJson, CommercialError, commercialRouting, snapshot as commercialSnapshot, normalizedLines } from "../modules/commercial/service";
-import { companyOrderSummary, createCompanySalesOrders } from "../modules/orders/companySalesOrders";
+import { companyOrderSummary, CompanySalesOrderError, createCompanySalesOrders, promotionOrderItem } from "../modules/orders/companySalesOrders";
 import { assessOrder, CreditDecision } from "../modules/credit/engine";
 import { ReasonCode } from "../modules/credit/reasonCodes";
 import { CreditPolicy } from "../modules/credit/policy";
@@ -302,32 +302,13 @@ export async function createOrderForRetailer(
       retailer.tierId || undefined,
       retailer.deliveryCity || undefined
     );
-    const qualifyingCompanyByVariant = new Map(routing?.lines.map(line => [line.variantId, line.entity]));
     for (const freeItem of dynamicSchemeResult.freeItems) {
-      const qualifyingCompanies = new Set(freeItem.qualifyingVariantIds.map(variantId => qualifyingCompanyByVariant.get(variantId)));
-      const owner = routing?.destination === "INDORE_CITY" ? "jain_traders"
-        : qualifyingCompanies.size === 1 ? [...qualifyingCompanies][0] : undefined;
-      if (routing && (!owner || (freeItem.routingClass === "LAXMI_TOOR" && owner !== "jain_traders"))) {
-        return { ok: false, status: 409, body: { error: "promotion_firm_assignment_required", schemeId: freeItem.schemeId } };
+      try {
+        lineItems.push(promotionOrderItem(freeItem, routing));
+      } catch (error) {
+        if (!(error instanceof CompanySalesOrderError)) throw error;
+        return { ok: false, status: 409, body: { error: error.code, schemeId: freeItem.schemeId } };
       }
-      lineItems.push({
-        variantId: freeItem.variantId,
-        qtyOrdered: freeItem.qtyOrdered,
-        unitPrice: 0,
-        caseWeightKgSnapshot: new Prisma.Decimal(freeItem.packUnitKg || 1),
-        commercialSnapshot: json({
-          isFreeItem: true,
-          scheme: freeItem.schemeCode,
-          schemeId: freeItem.schemeId,
-          schemeName: freeItem.schemeName,
-          schemeDescription: freeItem.schemeDescription,
-          freeWeightKg: freeItem.freeWeightKg,
-          packUnitKg: freeItem.packUnitKg,
-          packDescription: freeItem.packDescription,
-          productName: freeItem.variantName,
-          ...(owner ? { fulfillingCompany: owner } : {}),
-        }),
-      });
     }
 
     // Persisted prices have two decimal places. Keep multiplication/addition
@@ -449,7 +430,7 @@ export async function createOrderForRetailer(
         ...(quote && accepted ? {commercialQuoteId:quote.id,commercialSnapshot:asJson(accepted)}:{}),
         placedBy,
         placedByRepId: placedBy === "rep" ? placedByRepId ?? null : null,
-        status: (placedBy === "rep" && effectiveDecision.result === "allowed") ? "confirmed" : "placed",
+        status: (!routing && placedBy === "rep" && effectiveDecision.result === "allowed") ? "confirmed" : "placed",
         orderTotal,
         items: { create: lineItems },
         expectedDeliveryAt: parsedDeliveryDate,

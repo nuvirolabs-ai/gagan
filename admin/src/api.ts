@@ -131,6 +131,8 @@ async function downloadInvoicePdf(path: string, invoiceId: string, reference: st
   URL.revokeObjectURL(url);
 }
 
+export type RoutingOrderEdit = { remarks?: string; items?: Array<{ orderItemId: string; qtyOrdered: number }> };
+
 export const api = {
   exportServiceIssues: (filters?: { status?: string; retailerId?: string; salespersonId?: string; from?: string; through?: string }) => {
     const query = new URLSearchParams();
@@ -303,9 +305,9 @@ export const api = {
     downloadInvoicePdf(`/admin/warehouse-orders/${encodeURIComponent(orderId)}/invoice-pdf`, invoiceId, reference),
   downloadOrderInvoicePdf: (orderId: string, invoiceId: string, reference: string) =>
     downloadInvoicePdf(`/admin/orders/${encodeURIComponent(orderId)}/invoice-pdf`, invoiceId, reference),
-  approve: (id: string) => post(`/admin/orders/${id}/approve`),
+  approve: (id: string, edit?: RoutingOrderEdit) => post(`/admin/orders/${id}/approve`, edit),
   reject: (id: string, reason?: string) => post(`/admin/orders/${id}/reject`, { reason }),
-  editOrder: (id: string, body: { remarks?: string; freightAmount?: number; items?: Array<{ orderItemId?: string; variantId?: string; qtyOrdered: number; unitPrice?: number }> }) =>
+  editOrder: (id: string, body: { routing?: RoutingOrderEdit; remarks?: string; freightAmount?: number; items?: Array<{ orderItemId?: string; variantId?: string; qtyOrdered: number; unitPrice?: number }> }) =>
     request(`/admin/orders/${id}`, { method: "PUT", body: JSON.stringify(body) }),
   closeOrderAccounting: (id: string, notes?: string) =>
     post(`/admin/orders/${id}/close-accounting`, { notes }),

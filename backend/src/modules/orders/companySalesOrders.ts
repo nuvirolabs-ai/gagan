@@ -1,6 +1,7 @@
 import { Prisma, SalesOrderCompany } from "@prisma/client";
 import { z } from "zod";
-import type { CommercialSnapshot } from "../commercial/service";
+import { snapshot, type CommercialSnapshot } from "../commercial/service";
+import type { DynamicFreeGoodsItem } from "../schemes/dynamicSchemeEngine";
 
 export class CompanySalesOrderError extends Error {
   constructor(public readonly code: string) {
@@ -29,6 +30,56 @@ export const companyOrderSummary = {
 export function promotionLine(snapshot: Prisma.JsonValue | null) {
   if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot) || snapshot.isFreeItem !== true) return null;
   return snapshot;
+}
+
+export function promotionCompany(
+  routing: CommercialSnapshot["routing"],
+  qualifyingVariantIds: string[],
+  rewardRoutingClass: string | null,
+) {
+  if (!routing) return undefined;
+  const byVariant = new Map(routing.lines.map(line => [line.variantId, line.entity]));
+  const companies = new Set(qualifyingVariantIds.map(id => byVariant.get(id)));
+  const owner = routing.destination === "INDORE_CITY"
+    ? "jain_traders"
+    : companies.size === 1 ? [...companies][0] : undefined;
+  if (!owner || (rewardRoutingClass === "LAXMI_TOOR" && owner !== "jain_traders")) {
+    throw new CompanySalesOrderError("promotion_firm_assignment_required");
+  }
+  return owner;
+}
+
+export function promotionOrderItem(item: DynamicFreeGoodsItem, routing: CommercialSnapshot["routing"]) {
+  const owner = promotionCompany(routing, item.qualifyingVariantIds, item.routingClass);
+  return {
+    variantId: item.variantId,
+    qtyOrdered: item.qtyOrdered,
+    unitPrice: 0,
+    caseWeightKgSnapshot: new Prisma.Decimal(item.packUnitKg || 1),
+    commercialSnapshot: {
+      isFreeItem: true,
+      scheme: item.schemeCode,
+      schemeId: item.schemeId,
+      schemeName: item.schemeName,
+      schemeDescription: item.schemeDescription,
+      ...(item.freeWeightKg === undefined ? {} : { freeWeightKg: item.freeWeightKg }),
+      ...(item.packUnitKg === undefined ? {} : { packUnitKg: item.packUnitKg }),
+      packDescription: item.packDescription,
+      productName: item.variantName,
+      qualifyingVariantIds: item.qualifyingVariantIds,
+      ...(owner ? { fulfillingCompany: owner } : {}),
+    },
+  };
+}
+
+export function hasStaleLaxmiRouting(
+  routing: CommercialSnapshot["routing"],
+  variants: { id: string; routingClass: string | null }[],
+) {
+  if (routing?.destination !== "OUTSIDE_INDORE") return false;
+  const laxmi = new Set(variants.filter(variant => variant.routingClass === "LAXMI_TOOR").map(variant => variant.id));
+  return routing.lines.some(line => laxmi.has(line.variantId) &&
+    (line.routingClass !== "LAXMI_TOOR" || line.entity !== "jain_traders" || Number(line.contributionBags) !== 0));
 }
 
 export async function createCompanySalesOrders(
@@ -88,6 +139,16 @@ export async function assignCompanyDispatch(
   input: z.infer<typeof dispatchAssignmentSchema>,
   dispatchedAt: Date,
 ) {
+  const order = await tx.order.findUniqueOrThrow({
+    where: { id: orderId },
+    select: {
+      commercialSnapshot: true,
+      items: { select: { variant: { select: { id: true, routingClass: true } } } },
+    },
+  });
+  if (hasStaleLaxmiRouting(snapshot(order.commercialSnapshot)?.routing, order.items.map(item => item.variant))) {
+    throw new CompanySalesOrderError("order_routing_handoff_review_required");
+  }
   const companyOrders = await tx.companySalesOrder.findMany({ where: { orderId }, select: { id: true } });
   if (!companyOrders.length) {
     if (!input.routeId) throw new CompanySalesOrderError("dispatch_route_required");

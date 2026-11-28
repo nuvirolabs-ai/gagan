@@ -1,6 +1,8 @@
 import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../../lib/prisma";
+import { snapshot } from "../../modules/commercial/service";
+import { hasStaleLaxmiRouting } from "../../modules/orders/companySalesOrders";
 
 export function createFleetRunsRouter() {
   const router = Router();
@@ -328,6 +330,18 @@ export function createFleetRunsRouter() {
       if ((newStatus === "out_for_delivery" || newStatus === "completed")
         && orderIds.length && await prisma.companySalesOrder.count({ where: { orderId: { in: orderIds } } })) {
         return res.status(409).json({ error: "company_dispatch_routes_required" });
+      }
+      if (orderIds.length && (newStatus === "out_for_delivery" || newStatus === "completed")) {
+        const orders = await prisma.order.findMany({
+          where: { id: { in: orderIds } },
+          select: {
+            commercialSnapshot: true,
+            items: { select: { variant: { select: { id: true, routingClass: true } } } },
+          },
+        });
+        if (orders.some(order => hasStaleLaxmiRouting(snapshot(order.commercialSnapshot)?.routing, order.items.map(item => item.variant)))) {
+          return res.status(409).json({ error: "order_routing_handoff_review_required" });
+        }
       }
       const departureTime = newStatus === "out_for_delivery" ? new Date() : run.departureTime;
       const completedTime = newStatus === "completed" ? new Date() : run.completedTime;

@@ -86,6 +86,10 @@ export const ERROR_COPY: Record<string, string> = {
   firm_freight_entity_mismatch: "Delivery freight belongs to the firm assigned on the accepted quote.",
   accounting_requires_issued_invoice: "Accounting close requires a completed delivery and an issued invoice.",
   accepted_order_amendment_required: "This order has an accepted commercial snapshot. Quantity, pricing and freight changes require an approved amendment.",
+  order_routing_handoff_review_required: "This order has already reached fulfillment or an external handoff. Review its company assignment before it can proceed.",
+  order_routing_destination_review_required: "The saved delivery city differs from the current retailer address. Review the delivery destination before updating this order.",
+  invalid_order_amendment_items: "Enter a valid quantity for an existing paid item.",
+  promotion_firm_assignment_required: "The applicable promotion needs a single issuing company before the order can be updated.",
 };
 
 /** The sentence for an error, falling back to whatever the API actually said. */

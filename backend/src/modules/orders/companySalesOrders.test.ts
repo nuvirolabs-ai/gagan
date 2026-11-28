@@ -258,8 +258,11 @@ describe("company order lifecycle", () => {
     const checkout = await request(server).post("/rep/orders").set("Authorization", rep).set("Idempotency-Key", randomUUID())
       .send({ retailerId, items: items(input), commercial: { quoteId, revision: priced.revision } }).expect(201);
     const orderId = checkout.body.order.id as string;
+    expect(checkout.body.order.status).toBe("placed");
     const documents = await readCompanyOrders(orderId);
     const warehouse = `/admin/warehouse-orders/${orderId}`;
+    await request(server).post(`${warehouse}/pack`).set("Authorization", admin).expect(409);
+    await request(server).post(`/admin/orders/${orderId}/approve`).set("Authorization", admin).expect(200);
     await request(server).post(`${warehouse}/pack`).set("Authorization", admin).expect(200);
     const jobs = await prisma.sapOutbox.findMany({ where: { referenceId: { in: documents.map(document => document.id) } } });
     expect(jobs).toHaveLength(2);
@@ -388,7 +391,62 @@ describe("company order lifecycle", () => {
     expect(await prisma.order.count({ where: { commercialQuoteId: commercial.quoteId } })).toBe(0);
   });
 
-  it("blocks issued accounting edits before writing item quantities", async () => {
+  it("places a retailer order without a freight confirmation and reroutes a quantity edit during approval", async () => {
+    await setDestination(outside);
+    const retailer = `Bearer ${retailerToken}`;
+    const admin = `Bearer ${adminToken}`;
+    const input = "LT:6 R:4";
+    const { body } = await request(server).post("/commercial/quotes").set("Authorization", retailer)
+      .send({ items: items(input) }).expect(200);
+    expect(body.quote.freightConfirmedByStaffId).toBeNull();
+    const checkout = await request(server).post("/orders").set("Authorization", retailer)
+      .set("Idempotency-Key", randomUUID()).send({
+        items: items(input), commercial: { quoteId: body.quote.id, revision: body.quote.revision },
+      }).expect(201);
+    const { id, status } = checkout.body.order;
+    expect(status).toBe("placed");
+    const [jain] = await readCompanyOrders(id);
+    expect(jain.company).toBe(JT);
+    const rice = jain.items.find(item => item.variantId === variants.get("R"))!;
+    const updated = await request(server).post(`/admin/orders/${id}/approve`).set("Authorization", admin)
+      .send({ items: [{ orderItemId: rice.id, qtyOrdered: 5 }], remarks: "Approved revised quantity" }).expect(200);
+    expect(updated.body.order).toMatchObject({ status: "confirmed", remarks: "Approved revised quantity" });
+    const documents = await readCompanyOrders(id);
+    expect(documents.map(document => [document.company, document.items.map(item => item.qtyOrdered)]))
+      .toEqual([[JT, [6]], [PI, [5]]]);
+    expect(updated.body.order.commercialSnapshot.quote.routing.eligibleContributionBags).toBe("5.000");
+    expect(await prisma.auditEvent.count({ where: { subjectId: id, action: "order.commercial_amended" } })).toBe(1);
+  });
+
+  it("reconciles an old misclassified Laxmi order during normal approval while preserving its price", async () => {
+    await setDestination(outside);
+    const variantId = variants.get("LT")!;
+    let orderId: string;
+    await prisma.variant.update({ where: { id: variantId }, data: { routingClass: "OTHER", routingBagEquivalent: 1 } });
+    try {
+      orderId = await submit("LT:6", await quote("LT:6"));
+    } finally {
+      await prisma.variant.update({ where: { id: variantId }, data: { routingClass: "LAXMI_TOOR", routingBagEquivalent: null } });
+    }
+    expect((await readCompanyOrders(orderId))[0].company).toBe(PI);
+    const before = await prisma.order.findUniqueOrThrow({ where: { id: orderId } });
+    await expect(prisma.order.update({ where: { id: orderId }, data: { commercialSnapshot: {} } }))
+      .rejects.toThrow("commercial_snapshot_immutable");
+    await prisma.orderItem.updateMany({ where: { orderId }, data: { companySalesOrderId: null } });
+    await prisma.companySalesOrder.deleteMany({ where: { orderId } });
+    const approved = await request(server).post(`/admin/orders/${orderId}/approve`).set("Authorization", `Bearer ${adminToken}`).expect(200);
+    expect(approved.body.order.orderTotal).toBe(before.orderTotal.toString());
+    expect(approved.body.order.commercialSnapshot.quote.routing).toMatchObject({
+      eligibleContributionBags: "0.000", lines: [{ entity: JT, reason: "LAXMI_ALWAYS_JAIN" }],
+    });
+    const [jain] = await readCompanyOrders(orderId);
+    expect(jain.company).toBe(JT);
+    expect(jain.items[0].qtyOrdered).toBe(6);
+    const audit = await prisma.auditEvent.findFirstOrThrow({ where: { subjectId: orderId, action: "order.company_routing_reconciled" } });
+    expect(audit.metadata).toMatchObject({ previousSnapshot: before.commercialSnapshot });
+  });
+
+  it("keeps legacy financial edits behind the routed amendment path", async () => {
     await setDestination(outside);
     const input = "R:4";
     const commercial = await quote(input);
@@ -435,9 +493,17 @@ describe("company order lifecycle", () => {
 
   it("bills a free pack to the firm that earned it without changing the money due", async () => {
     const pack = await prisma.variant.findUniqueOrThrow({ where: { id: variants.get("PROMO_RICE")! } });
-    await prisma.variant.create({
+    const rewardPack = await prisma.variant.create({
       data: { productId: pack.productId, unitSize: "1kg", unit: "kg", unitsPerCase: 1, unitWeightKg: 1 },
     });
+    const scheme = await prisma.scheme.create({ data: {
+      name: "Company order test reward", headline: "Rice reward", targetAmount: 0, discountAmount: 0,
+      ruleType: "product_qty", minQuantity: 7, qualifyingVariantId: pack.id,
+      rewardType: "free_goods", rewardValue: 1, freeVariantId: rewardPack.id,
+      targetAudience: "tier", targetTierId: tierId,
+      startsAt: new Date(0), endsAt: new Date(Date.now() + 60_000),
+    } });
+    try {
     const admin = `Bearer ${adminToken}`;
     const input = "LT:1 PROMO_RICE:7";
     await setDestination(outside);
@@ -470,5 +536,8 @@ describe("company order lifecycle", () => {
     });
     expect(bonusInvoiceLine.invoice.sellingEntity).toBe(JT);
     expect(bonusInvoiceLine.lineTotal.eq(0)).toBe(true);
+    } finally {
+      await prisma.scheme.delete({ where: { id: scheme.id } });
+    }
   });
 });

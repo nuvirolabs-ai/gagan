@@ -12,6 +12,8 @@ import { enqueueSalesOrder } from "../../lib/sap/outbox";
 import { orderInvoiceSummary, sendOrderInvoicePdf } from "../../modules/invoicing/orderInvoicePdf";
 import { ensureKycApprovedForDispatch, KycGateError } from "../../modules/kyc/kycGate";
 import { assignCompanyDispatch, companyOrderSummary, CompanySalesOrderError, dispatchAssignmentSchema } from "../../modules/orders/companySalesOrders";
+import { prepareCompanyOrder, type RoutingOrderEdit } from "../../modules/orders/prepareCompanyOrder";
+import { CommercialError } from "../../modules/commercial/service";
 import {
   attributeOrders,
   attributeOrdersWithWarehouses,
@@ -174,7 +176,8 @@ export async function transitionOrder(
   to: OrderStatus,
   res: any,
   actorStaffId: string | null,
-  projectOrder: (order: any) => unknown = (order) => order
+  projectOrder: (order: any) => unknown = (order) => order,
+  edit?: RoutingOrderEdit,
 ) {
   const order = await prisma.order.findUnique({ where: { id: orderId } });
   if (!order) return res.status(404).json({ error: "Order not found" });
@@ -191,6 +194,13 @@ export async function transitionOrder(
   }
 
   const updated = await prisma.$transaction(async (tx) => {
+    if (to === "confirmed" || to === "packed") {
+      const [locked] = await tx.$queryRaw<Array<{ status: OrderStatus }>>`
+        SELECT "status" FROM "Order" WHERE "id" = ${orderId} FOR UPDATE
+      `;
+      if (!locked || locked.status !== order.status) return null;
+      await prepareCompanyOrder(tx, orderId, actorStaffId, edit);
+    }
     if (to === "rejected") {
       await tx.dispatchAuthorization.updateMany({
         where: { orderId, status: "active" },
@@ -226,20 +236,46 @@ export async function transitionOrder(
     });
     return tx.order.findUniqueOrThrow({ where: { id: orderId }, include: orderInclude });
   }).catch(error => {
-    if (error instanceof CompanySalesOrderError) return error;
+    if (error instanceof CompanySalesOrderError || error instanceof CommercialError) return error;
     throw error;
   });
   if (updated instanceof CompanySalesOrderError) return res.status(409).json({ error: updated.code });
+  if (updated instanceof CommercialError) return res.status(updated.status).json({ error: updated.code });
   if(!updated) return res.status(409).json({error:"order_transition_conflict"});
   const [attributedOrder] = await attributeOrders([updated]);
   res.json({ order: projectOrder(attributedOrder) });
 }
 
-router.post("/orders/:id/approve", (req: AdminRequest, res) => transitionOrder(req.params.id, "confirmed", res, req.staffAuth?.staffId ?? null));
+const routingOrderEditSchema = z.object({
+  remarks: z.string().trim().max(1000).optional(),
+  items: z.array(z.object({
+    orderItemId: z.string().min(1),
+    qtyOrdered: z.number().int().positive().max(2147483647),
+  })).max(200).optional(),
+});
+const editPermissions = [
+  Permissions.STAFF_MANAGE, Permissions.COLLECTION_CONFIRM,
+  Permissions.APPROVAL_SECOND_INVOICE, Permissions.FINANCIAL_CORRECT,
+];
+
+router.post("/orders/:id/approve", (req: AdminRequest, res, next) => {
+  const parsed = routingOrderEditSchema.safeParse(req.body ?? {});
+  if (!parsed.success) return res.status(400).json({ error: "invalid_order_amendment_items" });
+  const { items, remarks } = parsed.data;
+  const approve = () => transitionOrder(req.params.id, "confirmed", res, req.staffAuth?.staffId ?? null, undefined, parsed.data);
+  if (items?.length || remarks !== undefined) {
+    return requireAnyAdminPermission(...editPermissions)(req, res, error => {
+      if (error) next(error);
+      else void approve().catch(next);
+    });
+  }
+  return approve();
+});
 router.post("/orders/:id/reject", (req: AdminRequest, res) => transitionOrder(req.params.id, "rejected", res, req.staffAuth?.staffId ?? null));
 router.post("/orders/:id/pack", (req: AdminRequest, res) => transitionOrder(req.params.id, "packed", res, req.staffAuth?.staffId ?? null));
 
 const orderEditSchema = z.object({
+  routing: routingOrderEditSchema.optional(),
   remarks: z.string().trim().max(1000).optional(),
   freightAmount: z.number().min(0).optional(),
   items: z.array(
@@ -254,12 +290,7 @@ const orderEditSchema = z.object({
 
 router.put(
   "/orders/:id",
-  requireAnyAdminPermission(
-    Permissions.STAFF_MANAGE,
-    Permissions.COLLECTION_CONFIRM,
-    Permissions.APPROVAL_SECOND_INVOICE,
-    Permissions.FINANCIAL_CORRECT
-  ),
+  requireAnyAdminPermission(...editPermissions),
   async (req: AdminRequest, res) => {
     const parsed = orderEditSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: "Invalid input", details: parsed.error });
@@ -271,6 +302,14 @@ router.put(
         include: orderInclude,
       });
       if (!order) return { status: 404, error: "Order not found" } as const;
+
+      if (parsed.data.routing) {
+        if (order.status !== "placed" && order.status !== "confirmed") {
+          return { status: 409, error: "order_routing_handoff_review_required" } as const;
+        }
+        await prepareCompanyOrder(tx, order.id, req.staffAuth?.staffId ?? null, parsed.data.routing);
+        return { order: await tx.order.findUniqueOrThrow({ where: { id: order.id }, include: orderInclude }) } as const;
+      }
 
       const hasFinancialChanges = Boolean(parsed.data.items?.length) || parsed.data.freightAmount !== undefined;
       if (hasFinancialChanges && (order.commercialSnapshot !== null || order.invoices.length > 0)) {
@@ -361,6 +400,10 @@ router.put(
       });
 
       return { order: updated } as const;
+    }).catch(error => {
+      if (error instanceof CompanySalesOrderError) return { status: 409, error: error.code } as const;
+      if (error instanceof CommercialError) return { status: error.status, error: error.code } as const;
+      throw error;
     });
     if ("error" in result) return res.status(result.status!).json({ error: result.error });
     const updated = result.order;

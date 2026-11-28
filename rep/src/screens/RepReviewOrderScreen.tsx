@@ -310,7 +310,7 @@ export default function RepReviewOrderScreen({ route, navigation }: any) {
         setShowVisitFeedback(true);
       } else {
         openCreatedOrder(result, (screen, params) => navigation.replace(screen, params), openOrder => {
-          Alert.alert("Order sent for approval", "❤️ Sales Order Sent for Approval", [{ text: "View order", onPress: openOrder }], { cancelable: false });
+          Alert.alert("Order sent for approval", "You can track it in Orders.", [{ text: "View order", onPress: openOrder }], { cancelable: false });
         });
       }
     } catch (error) {
@@ -318,7 +318,7 @@ export default function RepReviewOrderScreen({ route, navigation }: any) {
         Alert.alert("Check your previous order", "This checkout already belongs to another basket. Review this retailer's orders before submitting again.");
       } else if (error instanceof ApiError && error.body?.error === "quote_changed_or_expired") {
         await refreshQuote({ silent: true });
-        Alert.alert("Quote updated", "The manager's latest freight and total are now shown. Review the updated quote before placing the order.");
+        Alert.alert("Quote updated", "Review the updated company and total before placing the order.");
       } else if (error instanceof ApiError && (error.status === 402 || error.body?.error === "credit_blocked")) {
         Alert.alert("Order needs review", `Please review ${retailerName}'s outstanding dues and commercial eligibility before placing this order.`);
       } else {
@@ -427,8 +427,8 @@ export default function RepReviewOrderScreen({ route, navigation }: any) {
         <Surface style={styles.quoteSurface}>
           <View style={styles.quoteHeader}>
             <View style={styles.quoteCopy}>
-              <Text style={styles.quoteTitle}>{quote?.acceptedAt ? "Order already placed" : quote?.freightConfirmedByStaffId ? "Manager freight confirmed" : quote ? "Waiting for manager freight" : quoteReady ? "Standard case pricing" : "Checking pricing"}</Text>
-              <Text style={styles.muted}>{refreshingQuote ? "Checking the latest quote…" : quoteReady && !quote ? "This basket uses existing catalogue prices. The backend validates the order before submission." : quote && commercialTaxPresentation(quote.snapshot).pending ? "GST pending — final tax will be applied before invoicing." : "The backend quote is the source of truth for GST, freight and the final total."}</Text>
+              <Text style={styles.quoteTitle}>{quote?.acceptedAt ? "Order already placed" : quote ? "Ready to place order" : quoteReady ? "Standard case pricing" : "Checking pricing"}</Text>
+              <Text style={styles.muted}>{refreshingQuote ? "Checking the latest quote…" : quoteReady && !quote ? "Catalogue prices apply to this order." : quote && commercialTaxPresentation(quote.snapshot).pending ? "Final GST will be applied before invoicing." : quote?.freightConfirmedByStaffId ? "Confirmed freight is included below." : "You can place the order before freight is confirmed."}</Text>
             </View>
             {quote ? <TouchableOpacity accessibilityRole="button" accessibilityLabel="Refresh manager freight" style={styles.refreshButton} disabled={placing || refreshingQuote} onPress={() => void refreshQuote()}>
               {refreshingQuote ? <ActivityIndicator size="small" color={colors.onDark} /> : <Text style={styles.refreshText}>Refresh</Text>}
@@ -439,7 +439,7 @@ export default function RepReviewOrderScreen({ route, navigation }: any) {
           {quote ? <CommercialBreakdown value={quote.snapshot} /> : quoteReady ? <Text style={styles.muted}>{proposalDemandMode && !demandPricesReady
             ? "Current retailer tier has no price for every punched item. Ask a manager to configure pricing before continuing."
             : `${proposalDemandMode ? "Current catalogue subtotal " : "Catalogue subtotal "}${inr(displayTotal)}`}</Text> : null}
-          {quote ? <TouchableOpacity accessibilityRole="button" style={styles.rateButton} disabled={rateApprovalSubmitting || !!quote.acceptedAt} onPress={() => void sendRateForApproval()}><Text style={styles.rateButtonText}>{rateApprovalSubmitting ? "Sending…" : "Send rate for approval"}</Text></TouchableOpacity> : null}
+          {quote && !quote.acceptedAt ? <TouchableOpacity accessibilityRole="button" style={styles.rateButton} disabled={rateApprovalSubmitting} onPress={() => void sendRateForApproval()}><Text style={styles.rateButtonText}>{rateApprovalSubmitting ? "Sending…" : "Request rate review (optional)"}</Text></TouchableOpacity> : null}
         </Surface>
 
         <Surface style={styles.couponSurface}>
@@ -581,10 +581,6 @@ export default function RepReviewOrderScreen({ route, navigation }: any) {
           </View>
         </Surface>
 
-        <View style={styles.freightNoticeCard}>
-          <Text style={styles.freightNoticeText}>* Note: Freight will be charged extra at the time of delivery.</Text>
-        </View>
-
         <View style={styles.actions}>
           <SecondaryButton label="Back to products" onPress={() => navigation.goBack()} disabled={placing} />
           <PrimaryButton
@@ -612,8 +608,6 @@ export default function RepReviewOrderScreen({ route, navigation }: any) {
 
 const styles = StyleSheet.create({
   content: { padding: spacing.xl, gap: spacing.section, paddingBottom: spacing.xxl },
-  freightNoticeCard: { padding: spacing.md, backgroundColor: "#FFF8E1", borderRadius: spacing.sm, borderWidth: 1, borderColor: "#FFE082" },
-  freightNoticeText: { color: "#8D6E63", fontSize: 13, fontWeight: "600", textAlign: "center" },
   back: { minHeight: 40, justifyContent: "center" },
   backText: { color: colors.blueInk, fontSize: 14, fontWeight: "700" },
   context: { gap: spacing.xs },

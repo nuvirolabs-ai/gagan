@@ -93,7 +93,7 @@ export default function CartScreen({ navigation }: any) {
         setQuote(null);
         setQuoteReady(false);
         setQuoteAttempt(a=>a+1);
-        if(!silent) Alert.alert("Quote expired","A fresh quote is being requested. The manager must confirm freight again.");
+        if(!silent) Alert.alert("Quote expired","We’re refreshing the order total.");
         return "expired";
       }
       applyQuote(r.quote);
@@ -222,7 +222,7 @@ export default function CartScreen({ navigation }: any) {
           [{ text: "View orders", onPress: () => navigation.navigate("Main", { screen: "Orders" }) }]);
       } else if (e instanceof ApiError && e.body?.error === "quote_changed_or_expired") {
         await refreshQuote({silent:true});
-        Alert.alert("Quote updated","The manager's latest freight and total are now shown. Review the updated quote before placing the order.");
+        Alert.alert("Quote updated","Review the updated company and total before placing the order.");
       } else if (e instanceof ApiError && (e.status === 402 || e.body?.error === "credit_blocked")) {
         Alert.alert(
           "Order needs review",
@@ -284,15 +284,15 @@ export default function CartScreen({ navigation }: any) {
         {quote ? <>
           <View style={styles.quoteStatus}>
             <View style={styles.quoteStatusCopy}>
-              <Text style={styles.quoteStatusTitle}>{quote.acceptedAt ? "Order already placed" : quote.freightConfirmedByStaffId ? "Manager freight confirmed" : "Waiting for manager freight"}</Text>
-              <Text style={styles.quoteStatusBody}>{refreshingQuote ? "Checking the latest quote…" : "Check for the latest approved freight and total."}</Text>
+              <Text style={styles.quoteStatusTitle}>{quote.acceptedAt ? "Order already placed" : "Ready to place order"}</Text>
+              <Text style={styles.quoteStatusBody}>{refreshingQuote ? "Checking the latest quote…" : quote.freightConfirmedByStaffId ? "Confirmed freight is included below." : "Place the order to send it for approval. Freight is still unconfirmed."}</Text>
             </View>
             <TouchableOpacity accessibilityRole="button" accessibilityLabel="Refresh manager freight" style={styles.refreshButton} disabled={placing || refreshingQuote} onPress={()=>void refreshQuote()}>
               {refreshingQuote ? <ActivityIndicator size="small" color={colors.onDark} /> : <Feather name="refresh-cw" size={15} color={colors.onDark} />}
               <Text style={styles.refreshButtonText}>{refreshingQuote ? "Checking" : "Refresh"}</Text>
             </TouchableOpacity>
           </View>
-          <CommercialBreakdown value={quote.snapshot}/><Text style={styles.quoteId}>Quote {quote.id}</Text>
+          <CommercialBreakdown value={quote.snapshot}/>
         </> : null}
         {staleNotice && (
           <TouchableOpacity style={styles.stale} onPress={dismissStaleNotice}>
@@ -539,12 +539,6 @@ export default function CartScreen({ navigation }: any) {
           </View>
         )}
 
-        <View style={styles.freightNotice}>
-          <Feather name="info" size={14} color="#8D6E63" />
-          <Text style={styles.freightNoticeText}>
-            Note: Freight will be charged extra at the time of delivery.
-          </Text>
-        </View>
       </ScrollView>
 
       <View style={[styles.bar, { paddingBottom: tabBarSpace }]}>
@@ -610,7 +604,6 @@ const styles = StyleSheet.create({
     backgroundColor: colors.greenDeep,
   },
   refreshButtonText: { color: colors.onDark, fontSize: 12.5, fontWeight: "700" },
-  quoteId: { color: colors.inkMuted, fontSize: 10.5, marginTop: spacing.sm, marginBottom: spacing.sm },
 
   line: {
     flexDirection: "row",
@@ -673,19 +666,6 @@ const styles = StyleSheet.create({
     marginTop: spacing.md,
   },
   warnText: { flex: 1, fontSize: 12, color: colors.danger, lineHeight: 17, fontWeight: "600" },
-
-  freightNotice: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    backgroundColor: "#FFF8E1",
-    borderRadius: radius.sm,
-    borderWidth: 1,
-    borderColor: "#FFE082",
-    padding: spacing.md,
-    marginTop: spacing.md,
-  },
-  freightNoticeText: { flex: 1, fontSize: 12.5, color: "#8D6E63", fontWeight: "600", lineHeight: 17 },
 
   bar: {
     position: "absolute",

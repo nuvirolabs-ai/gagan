@@ -2,6 +2,8 @@ import { Prisma } from "@prisma/client";
 import { calculateCommercialQuote } from "../../lib/commercialQuote";
 import { asJson, commercialRouting, snapshot } from "../commercial/service";
 import { evaluateDynamicSchemesForOrder } from "../schemes/dynamicSchemeEngine";
+import { isRiceCategoryOrName } from "../schemes/riceScheme";
+import { configuredRoutingClass } from "../commercial/routing";
 import {
   CompanySalesOrderError, createCompanySalesOrders, hasStaleLaxmiRouting,
   promotionCompany, promotionLine, promotionOrderItem,
@@ -135,8 +137,10 @@ export async function prepareCompanyOrder(
       const previousOwner = commercial.fulfillingCompany;
       const qualifiers = Array.isArray(commercial.qualifyingVariantIds)
         ? commercial.qualifyingVariantIds.filter((value): value is string => typeof value === "string")
-        : accepted.lines.filter(line => !previousOwner || line.entity === previousOwner).map(line => line.variantId);
-      const owner = promotionCompany(routing, qualifiers, reward.variant.routingClass);
+        : commercial.schemeId === "system-rice-scheme" && commercial.scheme === "RICE_210_FREE_10"
+          ? paid.filter(item => isRiceCategoryOrName(item.variant.product.name, item.variant.product.category)).map(item => item.variantId)
+          : accepted.lines.filter(line => !previousOwner || line.entity === previousOwner).map(line => line.variantId);
+      const owner = promotionCompany(routing, qualifiers, configuredRoutingClass(reward.variant));
       await tx.orderItem.update({
         where: { id: reward.id }, data: { commercialSnapshot: asJson({ ...commercial, fulfillingCompany: owner }) },
       });

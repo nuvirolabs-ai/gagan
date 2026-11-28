@@ -2,7 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../../lib/prisma";
 import { snapshot } from "../../modules/commercial/service";
-import { hasStaleLaxmiRouting } from "../../modules/orders/companySalesOrders";
+import { hasLaxmiCompanyMismatch } from "../../modules/orders/companySalesOrders";
 
 export function createFleetRunsRouter() {
   const router = Router();
@@ -339,7 +339,7 @@ export function createFleetRunsRouter() {
             items: { select: { variant: { select: { id: true, routingClass: true, product: { select: { name: true, sapMaterialId: true, catalogKey: true } } } } } },
           },
         });
-        if (orders.some(order => hasStaleLaxmiRouting(snapshot(order.commercialSnapshot)?.routing, order.items.map(item => item.variant)))) {
+        if (orders.some(order => hasLaxmiCompanyMismatch(snapshot(order.commercialSnapshot)?.routing, order.items.map(item => item.variant)))) {
           return res.status(409).json({ error: "order_routing_handoff_review_required" });
         }
       }

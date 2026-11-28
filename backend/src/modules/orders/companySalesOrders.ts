@@ -77,10 +77,23 @@ export function hasStaleLaxmiRouting(
   routing: CommercialSnapshot["routing"],
   variants: { id: string; routingClass: string | null; product?: RoutingProduct }[],
 ) {
-  if (routing?.destination !== "OUTSIDE_INDORE") return false;
+  if (routing?.destination !== "OUTSIDE_INDORE" || !Array.isArray(routing.lines)) return false;
   const laxmi = new Set(variants.filter(variant => configuredRoutingClass(variant) === "LAXMI_TOOR").map(variant => variant.id));
   return routing.lines.some(line => laxmi.has(line.variantId) &&
     (line.routingClass !== "LAXMI_TOOR" || line.entity !== "jain_traders" || Number(line.contributionBags) !== 0));
+}
+
+/** Assess the actual issuer of a historical order after packing, using its saved quantities. */
+export function hasLaxmiCompanyMismatch(
+  routing: CommercialSnapshot["routing"],
+  variants: Parameters<typeof hasStaleLaxmiRouting>[1],
+) {
+  if (!routing || !hasStaleLaxmiRouting(routing, variants)) return false;
+  const laxmi = new Set(variants.filter(variant => configuredRoutingClass(variant) === "LAXMI_TOOR").map(variant => variant.id));
+  const eligible = routing.lines.reduce((sum, line) =>
+    laxmi.has(line.variantId) ? sum : sum.add(line.contributionBags ?? 0), new Prisma.Decimal(0));
+  return routing.lines.some(line =>
+    line.entity !== (laxmi.has(line.variantId) || eligible.lt(5) ? "jain_traders" : "padam_international"));
 }
 
 export async function createCompanySalesOrders(
@@ -147,7 +160,7 @@ export async function assignCompanyDispatch(
       items: { select: { variant: { select: { id: true, routingClass: true, product: { select: { name: true, sapMaterialId: true, catalogKey: true } } } } } },
     },
   });
-  if (hasStaleLaxmiRouting(snapshot(order.commercialSnapshot)?.routing, order.items.map(item => item.variant))) {
+  if (hasLaxmiCompanyMismatch(snapshot(order.commercialSnapshot)?.routing, order.items.map(item => item.variant))) {
     throw new CompanySalesOrderError("order_routing_handoff_review_required");
   }
   const companyOrders = await tx.companySalesOrder.findMany({ where: { orderId }, select: { id: true } });

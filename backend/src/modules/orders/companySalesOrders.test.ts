@@ -466,6 +466,32 @@ describe("company order lifecycle", () => {
     }
   });
 
+  it("keeps a saved rice reward with the paid rice when splitting an old order", async () => {
+    await setDestination(outside);
+    const laxmi = variants.get("LT")!;
+    const rice = variants.get("PROMO_RICE")!;
+    await prisma.variant.update({ where: { id: laxmi }, data: { routingClass: "OTHER", routingBagEquivalent: 1 } });
+    let orderId: string;
+    try {
+      orderId = await submit("LT:3 PROMO_RICE:8", await quote("LT:3 PROMO_RICE:8"));
+    } finally {
+      await prisma.variant.update({ where: { id: laxmi }, data: { routingClass: "LAXMI_TOOR", routingBagEquivalent: null } });
+    }
+    const reward = await prisma.orderItem.create({
+      data: {
+        orderId, variantId: rice, qtyOrdered: 2, unitPrice: 0, caseWeightKgSnapshot: 5,
+        commercialSnapshot: { isFreeItem: true, schemeId: "system-rice-scheme", scheme: "RICE_210_FREE_10" },
+      },
+    });
+    const before = await prisma.order.findUniqueOrThrow({ where: { id: orderId } });
+    const approved = await request(server).post(`/admin/orders/${orderId}/approve`).set("Authorization", `Bearer ${adminToken}`).expect(200);
+    expect(approved.body.order.orderTotal).toBe(before.orderTotal.toString());
+    const [jain, padam] = await readCompanyOrders(orderId);
+    expect(jain.items.map(item => item.variantId)).toEqual([laxmi]);
+    expect(padam.items.find(item => item.id === reward.id)?.qtyOrdered).toBe(2);
+    expect(approved.body.order.commercialSnapshot.quote.routing.eligibleContributionBags).toBe("8.000");
+  });
+
   it("keeps legacy financial edits behind the routed amendment path", async () => {
     await setDestination(outside);
     const input = "R:4";

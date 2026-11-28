@@ -196,10 +196,17 @@ export default function RepReviewOrderScreen({ route, navigation }: any) {
         setStandardPrices(prices);
       }
       replaceExpiredIntentQuote.current = false;
-    } catch (err: any) {
+    } catch (err) {
       if (basketRef.current === requestedBasket) {
-        const errorDetail = err?.body?.error || err?.message;
-        setQuoteError(errorDetail ? `Pricing error (${errorDetail}). Return to products and retry.` : "Unable to price this basket. Return to products and retry.");
+        if (err instanceof ApiError && err.body?.error === "ROUTING_DESTINATION_REQUIRED") {
+          const field = err.body.details?.field;
+          const missing = field === "deliveryCity" ? "verified delivery city"
+            : field === "deliveryAddress" ? "delivery address" : "delivery details";
+          setQuoteError(`Ask an admin to update the retailer’s ${missing}. Then tap Retry pricing here.`);
+        } else {
+          const errorDetail = err instanceof ApiError ? err.body?.error : undefined;
+          setQuoteError(errorDetail ? `Pricing error (${errorDetail}). Try pricing again.` : "Unable to price this basket. Retry when connected.");
+        }
       }
     }
   }, [applyQuote, basket, proposalDemandMode, proposalIntent?.conversionCommercialQuoteId, retailerId]);
@@ -427,15 +434,18 @@ export default function RepReviewOrderScreen({ route, navigation }: any) {
         <Surface style={styles.quoteSurface}>
           <View style={styles.quoteHeader}>
             <View style={styles.quoteCopy}>
-              <Text style={styles.quoteTitle}>{quote?.acceptedAt ? "Order already placed" : quote ? "Ready to place order" : quoteReady ? "Standard case pricing" : "Checking pricing"}</Text>
-              <Text style={styles.muted}>{refreshingQuote ? "Checking the latest quote…" : quoteReady && !quote ? "Catalogue prices apply to this order." : quote && commercialTaxPresentation(quote.snapshot).pending ? "Final GST will be applied before invoicing." : quote?.freightConfirmedByStaffId ? "Confirmed freight is included below." : "You can place the order before freight is confirmed."}</Text>
+              <Text style={styles.quoteTitle}>{quoteError ? "Pricing needs attention" : quote?.acceptedAt ? "Order already placed" : quote ? "Ready to place order" : quoteReady ? "Standard case pricing" : "Checking pricing"}</Text>
+              {!quoteError ? <Text style={styles.muted}>{refreshingQuote ? "Checking the latest quote…" : quoteReady && !quote ? "Catalogue prices apply to this order." : quote && commercialTaxPresentation(quote.snapshot).pending ? "Final GST will be applied before invoicing." : quote?.freightConfirmedByStaffId ? "Confirmed freight is included below." : "You can place the order before freight is confirmed."}</Text> : null}
             </View>
             {quote ? <TouchableOpacity accessibilityRole="button" accessibilityLabel="Refresh manager freight" style={styles.refreshButton} disabled={placing || refreshingQuote} onPress={() => void refreshQuote()}>
               {refreshingQuote ? <ActivityIndicator size="small" color={colors.onDark} /> : <Text style={styles.refreshText}>Refresh</Text>}
             </TouchableOpacity> : null}
           </View>
           {!quoteReady && !quoteError ? <ActivityIndicator color={colors.blue} /> : null}
-          {quoteError ? <Text style={styles.error}>{quoteError}</Text> : null}
+          {quoteError ? <>
+            <Text style={styles.error}>{quoteError}</Text>
+            <SecondaryButton label="Retry pricing" onPress={() => void requestQuote()} disabled={placing} />
+          </> : null}
           {quote ? <CommercialBreakdown value={quote.snapshot} /> : quoteReady ? <Text style={styles.muted}>{proposalDemandMode && !demandPricesReady
             ? "Current retailer tier has no price for every punched item. Ask a manager to configure pricing before continuing."
             : `${proposalDemandMode ? "Current catalogue subtotal " : "Catalogue subtotal "}${inr(displayTotal)}`}</Text> : null}

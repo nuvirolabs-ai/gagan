@@ -197,6 +197,35 @@ describe("confirmed routing scenarios persisted as company sales orders", () => 
 });
 
 describe("company order lifecycle", () => {
+  it("reports the missing delivery field to both apps and restores checkout after the retailer profile is updated", async () => {
+    const orderItems = items("R:1");
+    const rep = `Bearer ${repToken}`;
+    const retailer = `Bearer ${retailerToken}`;
+    const repQuote = () => request(server).post("/rep/commercial/quotes").set("Authorization", rep)
+      .send({ retailerId, items: orderItems });
+    const retailerQuote = () => request(server).post("/commercial/quotes").set("Authorization", retailer)
+      .send({ items: orderItems });
+
+    await setDestination(null, "");
+    for (const requestQuote of [repQuote, retailerQuote]) {
+      await requestQuote().expect(422, { error: "ROUTING_DESTINATION_REQUIRED", details: { field: "deliveryCity" } });
+    }
+
+    await setDestination("Indore", "");
+    for (const requestQuote of [repQuote, retailerQuote]) {
+      await requestQuote().expect(422, { error: "ROUTING_DESTINATION_REQUIRED", details: { field: "deliveryAddress" } });
+    }
+
+    await request(server).put(`/admin/retailers/${retailerId}/full-profile`).set("Authorization", `Bearer ${adminToken}`)
+      .send({ deliveryCity: "Indore", shopAddress: address }).expect(200);
+    await retailerQuote().expect(200);
+    const { body } = await repQuote().expect(200);
+    const checkout = await request(server).post("/rep/orders").set("Authorization", rep).set("Idempotency-Key", randomUUID())
+      .send({ retailerId, items: orderItems, commercial: { quoteId: body.quote.id, revision: body.quote.revision } }).expect(201);
+    const documents = await readCompanyOrders(checkout.body.order.id);
+    expect(documents).toMatchObject([{ company: JT, deliveryCity: "Indore", deliveryAddress: address }]);
+  });
+
   it("rejects unresolved metadata and invalidates quotes after the delivery changes", async () => {
     const input = "LT:1 R:5";
     await setDestination(null);

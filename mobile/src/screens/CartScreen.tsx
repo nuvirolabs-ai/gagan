@@ -71,7 +71,17 @@ export default function CartScreen({ navigation }: any) {
       applyQuote(r.quote);
       if(r?.schemePreview!==undefined) setSchemePreview(r.schemePreview);
       else if(typeof api.schemePreview==="function") api.schemePreview(parsedBasket).then(sp=>{if(active)setSchemePreview(sp?.schemePreview??null);}).catch(()=>{});
-    }).catch(()=>{if(active)setQuoteError("Unable to price this basket. Retry when connected.");});
+    }).catch((error: unknown) => {
+      if (!active) return;
+      if (error instanceof ApiError && error.body?.error === "ROUTING_DESTINATION_REQUIRED") {
+        const field = error.body.details?.field;
+        const missing = field === "deliveryCity" ? "verified delivery city"
+          : field === "deliveryAddress" ? "delivery address" : "delivery details";
+        setQuoteError(`Ask your Gagan sales rep to update your ${missing}. Then tap Retry pricing here.`);
+      } else {
+        setQuoteError("Unable to price this basket. Retry when connected.");
+      }
+    });
     return ()=>{active=false;};
   },[applyQuote,basket,lines.length,quoteAttempt]);
   const refreshQuote=useCallback(async({silent=false}:{silent?:boolean}={})=>{

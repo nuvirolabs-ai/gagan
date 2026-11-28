@@ -65,7 +65,7 @@ export function commercialRouting(
       .map(part => part?.trim())
       .filter(Boolean)
       .join(", ");
-    if (!deliveryAddress) throw new CommercialError("ROUTING_DESTINATION_REQUIRED", 422);
+    if (!deliveryAddress) throw new CommercialError("ROUTING_DESTINATION_REQUIRED", 422, { field: "deliveryAddress" });
     return { ...plan, deliveryAddress };
   } catch (error) {
     if (error instanceof RoutingPolicyError) throw new CommercialError(error.code, 422, error.details);

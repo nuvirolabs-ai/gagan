@@ -71,7 +71,7 @@ function exactDecimalText(value: Prisma.Decimal) {
 
 function normalizeCity(value: string | null | undefined) {
   const city = value?.trim().replace(/\s+/g, " ");
-  if (!city) throw new RoutingPolicyError("ROUTING_DESTINATION_REQUIRED");
+  if (!city) throw new RoutingPolicyError("ROUTING_DESTINATION_REQUIRED", { field: "deliveryCity" });
   const normalized = city.toLowerCase();
   return {
     display: city,

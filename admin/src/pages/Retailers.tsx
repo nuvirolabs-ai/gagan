@@ -131,9 +131,9 @@ export default function Retailers() {
         storeName: profileForm.storeName.trim(),
         ownerName: profileForm.ownerName.trim() || undefined,
         phone: profileForm.phone.trim(),
-        address: profileForm.address.trim(),
+        shopAddress: profileForm.address.trim() || undefined,
         pincode: profileForm.pincode.trim() || undefined,
-        city: profileForm.deliveryCity.trim() || undefined,
+        deliveryCity: profileForm.deliveryCity.trim() || undefined,
         gstin: profileForm.gstin.trim() || undefined,
         pan: profileForm.pan.trim() || undefined,
         paymentTermsDays: parseInt(profileForm.paymentTermsDays, 10) || 30,
@@ -870,8 +870,9 @@ export default function Retailers() {
                         />
                       </div>
                       <div className="field">
-                        <label>Verified Delivery City</label>
+                        <label htmlFor="profile-delivery-city">Verified Delivery City</label>
                         <input
+                          id="profile-delivery-city"
                           value={profileForm.deliveryCity}
                           onChange={(e) => setProfileForm({ ...profileForm, deliveryCity: e.target.value })}
                           placeholder="e.g. Indore"
@@ -880,8 +881,9 @@ export default function Retailers() {
                     </div>
 
                     <div className="field" style={{ marginBottom: 12 }}>
-                      <label>Physical Shop / Warehouse Address</label>
+                      <label htmlFor="profile-shop-address">Physical Shop / Warehouse Address</label>
                       <input
+                        id="profile-shop-address"
                         value={profileForm.address}
                         onChange={(e) => setProfileForm({ ...profileForm, address: e.target.value })}
                         required

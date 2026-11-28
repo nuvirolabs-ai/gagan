@@ -7,6 +7,8 @@ const mocks = vi.hoisted(() => ({
   retailers: vi.fn(),
   tiers: vi.fn(),
   staff: vi.fn(),
+  retailerFullProfile: vi.fn(),
+  updateRetailerFullProfile: vi.fn(),
   setInternalSegment: vi.fn(),
   fieldRetailerMarketingHistory: vi.fn(),
 }));
@@ -80,4 +82,26 @@ describe("retailer internal segment administration", () => {
     expect(screen.queryByRole("button", { name: "History" })).not.toBeInTheDocument();
     expect(mocks.fieldRetailerMarketingHistory).not.toHaveBeenCalled();
   });
+});
+
+it("saves the shop address and verified delivery city to the retailer master", async () => {
+  mocks.retailerFullProfile.mockResolvedValue({ retailer: {
+    id: "retailer-1",
+    name: "North Star Retail",
+    phone: "9876543210",
+    shopAddress: "Old shop address",
+    deliveryCity: null,
+    tierId: "tier-1",
+  } });
+  mocks.updateRetailerFullProfile.mockResolvedValue({});
+  render(<MemoryRouter><Retailers /></MemoryRouter>);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Profile & KYC" }));
+  fireEvent.change(await screen.findByLabelText("Verified Delivery City"), { target: { value: " Indore " } });
+  fireEvent.change(screen.getByLabelText("Physical Shop / Warehouse Address"), { target: { value: " 12 Test Road " } });
+  fireEvent.click(screen.getByRole("button", { name: "Save Master Profile" }));
+
+  await waitFor(() => expect(mocks.updateRetailerFullProfile).toHaveBeenCalledWith(
+    "retailer-1", expect.objectContaining({ deliveryCity: "Indore", shopAddress: "12 Test Road" }),
+  ));
 });

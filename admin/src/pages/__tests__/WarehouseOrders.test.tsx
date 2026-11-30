@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   downloadWarehouseOrderInvoicePdf: vi.fn(),
 }));
 vi.mock("../../api", () => ({ api: mocks, inr: (value: number) => `₹${value}` }));
+vi.mock("../../useAuth", () => ({ useAuth: () => ({ permissions: ["staff.manage"] }) }));
 
 const order = {
   id: "warehouse-order-1",
@@ -42,6 +43,24 @@ beforeEach(() => {
 });
 
 describe("warehouse order processing", () => {
+  it("shows newly placed orders in Total Orders and Pending Orders with a direct approval handoff", async () => {
+    const placed = { ...order, orderNo: 175, status: "placed" };
+    mocks.warehouseOrders.mockResolvedValue({ orders: [placed] });
+    mocks.warehouseOrder.mockResolvedValue({ order: placed });
+    render(<MemoryRouter><Orders mode="warehouse" /></MemoryRouter>);
+
+    expect(await screen.findByText("GGN-00000175")).toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole("group", { name: "Order status filter tabs" }))
+      .getByRole("button", { name: "2. PENDING ORDERS" }));
+    await waitFor(() => expect(mocks.warehouseOrders).toHaveBeenCalledWith("pending", "all"));
+    fireEvent.click(await screen.findByRole("button", { name: /GGN-00000175/ }));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByText("Awaiting order approval")).toBeInTheDocument();
+    expect(dialog.queryByRole("button", { name: /All items validated/ })).not.toBeInTheDocument();
+    expect(dialog.getByRole("link", { name: "Review in Orders" })).toHaveAttribute("href",
+      "/orders?status=placed&review=warehouse-order-1");
+  });
+
   it("requires and submits a matching route for each company document", async () => {
     const split = {
       ...order, status: "packed",
@@ -105,7 +124,7 @@ describe("warehouse order processing", () => {
     expect(mocks.downloadWarehouseOrderInvoicePdf).toHaveBeenCalledWith(order.id, jainInvoice.id, "JT-12");
   });
 
-  it("shows only eligible order work and its line items without commercial amounts", async () => {
+  it("opens a confirmed order with its line items and packing action", async () => {
     render(<MemoryRouter><Orders mode="warehouse" /></MemoryRouter>);
 
     expect(await screen.findByRole("heading", { name: "Warehouse orders" })).toBeInTheDocument();
@@ -117,9 +136,10 @@ describe("warehouse order processing", () => {
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText("Toor Dal")).toBeInTheDocument();
     expect(within(dialog).getByText(/3 (cases|bags|boxes)/i)).toBeInTheDocument();
-    expect(within(dialog).getByRole("button", { name: /Mark packed/ })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Approve|Reject|Assign route|Capture delivery|Put on hold/ })).not.toBeInTheDocument();
-    expect(mocks.warehouseOrders).toHaveBeenCalledWith(undefined, expect.anything());
+    expect(within(dialog).getByRole("button", { name: /All items validated/ })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: /Order Rejected/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Approve|Assign route|Capture delivery|Put on hold/ })).not.toBeInTheDocument();
+    expect(mocks.warehouseOrders).toHaveBeenCalledWith("all", "all");
   });
 
   it("uses the existing pack action and refreshes the shared order state", async () => {
@@ -133,16 +153,17 @@ describe("warehouse order processing", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: /North Star Retail/ }));
     const dialog = await screen.findByRole("dialog");
-    fireEvent.click(within(dialog).getByRole("button", { name: /Mark packed/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: /All items validated/ }));
 
     await waitFor(() => expect(mocks.packWarehouseOrder).toHaveBeenCalledWith(order.id));
-    expect(await screen.findByText("Packing complete")).toBeInTheDocument();
+    expect(await screen.findByText(/Sales Order Created & Marked as Packed/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Approve|Reject|Assign route|Capture delivery/ })).not.toBeInTheDocument();
   });
 
   it("filters the queue by supported warehouse states", async () => {
     render(<MemoryRouter><Orders mode="warehouse" /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole("button", { name: "Packed" }));
+    fireEvent.click(within(screen.getByRole("group", { name: "Order status filter tabs" }))
+      .getByRole("button", { name: "3. SALES ORDERS CREATED" }));
     await waitFor(() => expect(mocks.warehouseOrders).toHaveBeenCalledWith("packed", expect.anything()));
   });
 
@@ -202,8 +223,8 @@ describe("warehouse order processing", () => {
     expect(document.querySelector(".kpi-packed .warehouse-kpi-value")?.textContent).toBe("0");
     expect(document.querySelector(".kpi-delivered .warehouse-kpi-value")?.textContent).toBe("2");
 
-    // Click "Packed" tab
-    fireEvent.click(screen.getByRole("button", { name: "Packed" }));
+    const tabs = within(screen.getByRole("group", { name: "Order status filter tabs" }));
+    fireEvent.click(tabs.getByRole("button", { name: "3. SALES ORDERS CREATED" }));
     await waitFor(() => {
       expect(queueBadge?.textContent).toBe("1");
     });
@@ -213,16 +234,14 @@ describe("warehouse order processing", () => {
     expect(document.querySelector(".kpi-confirmed .warehouse-kpi-value")?.textContent).toBe("1");
     expect(document.querySelector(".kpi-packed .warehouse-kpi-value")?.textContent).toBe("0");
 
-    // Click "Delivered" tab
-    fireEvent.click(screen.getByRole("button", { name: "🧾 INVOICES" }));
+    fireEvent.click(tabs.getByRole("button", { name: "5. INVOICES" }));
     await waitFor(() => {
       expect(document.querySelector(".kpi-total .warehouse-kpi-value")?.textContent).toBe("3");
     });
     expect(queueBadge?.textContent).toBe("1");
     expect(document.querySelector(".kpi-delivered .warehouse-kpi-value")?.textContent).toBe("2");
 
-    // Click back to "All" tab
-    fireEvent.click(screen.getByRole("button", { name: "Active Orders" }));
+    fireEvent.click(tabs.getByRole("button", { name: "1. TOTAL ORDERS" }));
     await waitFor(() => {
       expect(document.querySelector(".kpi-total .warehouse-kpi-value")?.textContent).toBe("3");
     });

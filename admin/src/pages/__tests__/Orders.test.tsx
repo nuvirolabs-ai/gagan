@@ -102,6 +102,12 @@ async function openReview() {
 }
 
 describe("admin order review modal", () => {
+  it("opens the requested placed order directly from a warehouse review link", async () => {
+    render(<MemoryRouter initialEntries={["/orders?status=placed&review=order-114"]}><Orders /></MemoryRouter>);
+    const dialog = await screen.findByRole("dialog", { name: "GGN-00000114" });
+    expect(within(dialog).getByRole("button", { name: /^Approve$/ })).toBeEnabled();
+  });
+
   it("opens the review modal from the order row without the full workspace", async () => {
     renderOrders();
     expect(await screen.findByRole("button", { name: /Annapurna Foods/ })).toBeInTheDocument();

@@ -181,11 +181,28 @@ describe("warehouse order API on local PostgreSQL", () => {
     expect(order.items[0]).not.toHaveProperty("unitPrice");
   });
 
-  it("does not reveal orders outside the warehouse processing window", async () => {
-    await request(app)
+  it("shows placed orders in the overview and pending queue without allowing packing", async () => {
+    const auth = `Bearer ${warehouseToken}`;
+    for (const status of ["all", "pending", "placed"]) {
+      const response = await request(app).get("/admin/warehouse-orders")
+        .query({ status })
+        .set("Authorization", auth)
+        .expect(200);
+      expect(response.body.orders).toEqual(expect.arrayContaining([expect.objectContaining({ id: ids.placed, status: "placed" })]));
+      if (status === "pending") {
+        expect(response.body.orders.map((order: any) => order.id)).toContain(ids.confirmed);
+        expect(response.body.orders.map((order: any) => order.id)).not.toContain(ids.packed);
+      }
+    }
+    const detail = await request(app)
       .get(`/admin/warehouse-orders/${ids.placed}`)
-      .set("Authorization", `Bearer ${warehouseToken}`)
-      .expect(404);
+      .set("Authorization", auth)
+      .expect(200);
+    expect(detail.body.order).toMatchObject({ id: ids.placed, status: "placed" });
+    await request(app).post(`/admin/warehouse-orders/${ids.placed}/pack`)
+      .set("Authorization", auth)
+      .expect(409);
+    expect(await prisma.order.findUnique({ where: { id: ids.placed } })).toMatchObject({ status: "placed" });
   });
 
   it("allows only warehouse-capable identities into the warehouse queue", async () => {

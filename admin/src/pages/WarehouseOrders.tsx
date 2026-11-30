@@ -1,17 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { api, inr } from "../api";
+import { canAccess, permissionsFor } from "../adminSearch";
 import { Icon, SectionLabel } from "../components/OperationalPrimitives";
 import { formatOrderRef } from "../orderRef";
 import { detectDuplicateOrders, orderBillingEntity } from "./Orders";
 import { explain } from "../errorCopy";
+import { useAuth } from "../useAuth";
 import { acceptedFreight, billingInvoiceLabel, billingInvoiceReference, deliveryScope, firmNames, type BillingInvoice } from "../invoiceDocument";
 
-type QueueFilter = "all" | "confirmed" | "packed" | "out_for_delivery" | "delivered";
+type QueueFilter = "all" | "pending" | "packed" | "out_for_delivery" | "delivered";
 
 type WarehouseOrder = {
   id: string;
   orderNo: number;
-  status: "confirmed" | "packed" | "out_for_delivery" | "delivered" | "rejected";
+  status: "placed" | "confirmed" | "packed" | "out_for_delivery" | "delivered" | "rejected";
   commercialStatus?: string | null;
   isOnHold?: boolean;
   holdReason?: string | null;
@@ -146,7 +149,7 @@ type DeliveryRunSummary = {
 
 const FILTERS: Array<{ value: QueueFilter; label: string; step: string; icon: string }> = [
   { value: "all", label: "1. TOTAL ORDERS", step: "1. Total Orders", icon: "table" },
-  { value: "confirmed", label: "2. PENDING ORDERS", step: "2. Pending Orders", icon: "box" },
+  { value: "pending", label: "2. PENDING ORDERS", step: "2. Pending Orders", icon: "box" },
   { value: "packed", label: "3. SALES ORDERS CREATED", step: "3. Sales Orders Created", icon: "arrow" },
   { value: "out_for_delivery", label: "4. ORDERS DISPATCHED", step: "4. Orders Dispatched", icon: "clock" },
   { value: "delivered", label: "5. INVOICES", step: "5. Invoices", icon: "check" },
@@ -173,6 +176,10 @@ const EMOJI_ACTIONS = [
   { code: "SALES_ORDER_ON_HOLD", label: "On Hold", emoji: "❌", key: "hold" },
   { code: "ADVANCE_PAYMENT_RECEIVED", label: "Advance Party", emoji: "🤝", key: "advance" },
 ] as const;
+
+function isPendingOrder(order: WarehouseOrder) {
+  return order.status === "placed" || order.status === "confirmed";
+}
 
 function isNewRetailerOrder(order: WarehouseOrder): boolean {
   // If backend provided authoritative boolean, follow it directly
@@ -329,6 +336,8 @@ function humanErrorMessage(code: string | null): string | null {
 }
 
 export default function WarehouseOrders() {
+  const { permissions, modules } = useAuth();
+  const canReviewOrders = canAccess(permissions, permissionsFor("orders"), "orders", modules);
   const [filter, setFilter] = useState<QueueFilter>("all");
   const [statusPill, setStatusPill] = useState<string>("all");
   const [orders, setOrders] = useState<WarehouseOrder[]>([]);
@@ -457,7 +466,8 @@ export default function WarehouseOrders() {
       const nextAll = Array.isArray(allResult?.orders) ? (allResult.orders as WarehouseOrder[]) : [];
       const nextFiltered = filter === "all"
         ? nextAll.filter((o) => o.status !== "delivered")
-        : (Array.isArray(filterResult?.orders) ? (filterResult.orders as WarehouseOrder[]) : nextAll.filter((o) => o.status === filter));
+        : (Array.isArray(filterResult?.orders) ? (filterResult.orders as WarehouseOrder[])
+          : nextAll.filter((o) => filter === "pending" ? isPendingOrder(o) : o.status === filter));
 
       setAllOrders(nextAll);
       setOrders(nextFiltered);
@@ -597,6 +607,7 @@ export default function WarehouseOrders() {
       total: list.length,
       totalCases,
       confirmedCount: confirmed.length,
+      awaitingApprovalCount: list.filter((o) => o.status === "placed").length,
       confirmedCases: confirmed.reduce((sum, o) => sum + (o.items ?? []).reduce((s, i) => s + (i.qtyOrdered || 0), 0), 0),
       packedCount: packed.length,
       packedCases: packed.reduce((sum, o) => sum + (o.items ?? []).reduce((s, i) => s + (i.qtyOrdered || 0), 0), 0),
@@ -662,7 +673,7 @@ export default function WarehouseOrders() {
     } else if (statusPill === "advance") {
       result = result.filter((o: any) => o.commercialStatus === "ADVANCE_PAYMENT_RECEIVED" || o.internalStatus?.code === "ADVANCE_PAYMENT_RECEIVED");
     } else if (statusPill === "pending_order" || statusPill === "pending_update" || statusPill === "sale_order_punched") {
-      result = result.filter((o: any) => (o.status === "confirmed" || o.status === "placed") && getUnifiedOrderStatus(o).label === "Pending Order");
+      result = result.filter((o) => isPendingOrder(o) && getUnifiedOrderStatus(o).label === "Pending Order");
     } else if (statusPill === "sale_order_created" || statusPill === "sales_order_created") {
       result = result.filter((o: any) => o.status === "packed" || o.commercialStatus === "SALES_ORDER_CREATED");
     } else if (statusPill === "cancelled") {
@@ -1149,7 +1160,7 @@ export default function WarehouseOrders() {
           </button>
           <div className="warehouse-queue-count" aria-live="polite">
             <span>orders in queue</span>
-            <strong>{loading ? "—" : metrics.pendingTotal}</strong>
+            <strong>{loading ? "—" : metrics.pendingTotal + metrics.awaitingApprovalCount}</strong>
           </div>
         </div>
       </header>
@@ -1199,8 +1210,8 @@ export default function WarehouseOrders() {
 
             {/* KPI 2: 2. PENDING ORDERS */}
             <div
-              className={`warehouse-kpi-card kpi-confirmed ${filter === "confirmed" ? "active-filter" : ""}`}
-              onClick={() => setFilter("confirmed")}
+              className={`warehouse-kpi-card kpi-confirmed ${filter === "pending" ? "active-filter" : ""}`}
+              onClick={() => setFilter("pending")}
               role="button"
               tabIndex={0}
             >
@@ -1208,9 +1219,9 @@ export default function WarehouseOrders() {
                 <span className="warehouse-kpi-label">2. PENDING ORDERS</span>
                 <span className="warehouse-kpi-icon">📦</span>
               </div>
-              <div className="warehouse-kpi-value">{metrics.confirmedCount}</div>
+              <div className="warehouse-kpi-value">{metrics.awaitingApprovalCount + metrics.confirmedCount}</div>
               <div className="warehouse-kpi-sub">
-                <strong>{metrics.confirmedCases}</strong> cases to pick
+                <strong>{metrics.awaitingApprovalCount}</strong> awaiting approval · <strong>{metrics.confirmedCases}</strong> cases to pick
               </div>
             </div>
 
@@ -1456,7 +1467,7 @@ export default function WarehouseOrders() {
           else if (pill.key === "order_approval") count = orders.filter((o: any) => o.commercialStatus === "SALES_ORDER_APPROVAL_SENT" || o.internalStatus?.code === "SALES_ORDER_APPROVAL_SENT").length;
           else if (pill.key === "advance") count = orders.filter((o: any) => o.commercialStatus === "ADVANCE_PAYMENT_RECEIVED" || o.internalStatus?.code === "ADVANCE_PAYMENT_RECEIVED").length;
           else if (pill.key === "hold") count = orders.filter((o: any) => o.isOnHold === true || o.commercialStatus === "SALES_ORDER_ON_HOLD" || o.internalStatus?.code === "SALES_ORDER_ON_HOLD").length;
-          else if (pill.key === "pending_order") count = orders.filter((o: any) => (o.status === "confirmed" || o.status === "placed") && getUnifiedOrderStatus(o).label === "Pending Order").length;
+          else if (pill.key === "pending_order") count = orders.filter((o) => isPendingOrder(o) && getUnifiedOrderStatus(o).label === "Pending Order").length;
           else if (pill.key === "sale_order_created") count = orders.filter((o: any) => o.status === "packed" || o.commercialStatus === "SALES_ORDER_CREATED").length;
           else if (pill.key === "cancelled") count = orders.filter((o: any) => o.cancellationRequestedAt != null || o.status === "rejected" || o.cancellationStatus != null).length;
           else if (pill.key === "double_order") count = orders.filter((o) => duplicateMap.has(o.id) && !acceptedDuplicates.has(o.id)).length;
@@ -2042,6 +2053,7 @@ export default function WarehouseOrders() {
                     </span>
                     <span className="td-status">
                       {renderUnifiedOrderStatusBadge(order)}
+                      {order.status === "placed" && <div className="small muted">Awaiting approval</div>}
                       {order.cancellationStatus === "pending" && (
                         <span style={{ fontSize: 10, fontWeight: 700, padding: "2px 6px", background: "#fee2e2", color: "#b91c1c", border: "1px solid #fca5a5", borderRadius: 4, display: "inline-flex", alignItems: "center", gap: 3, marginTop: 4 }}>
                           ⚠️ CANCELLATION REQUESTED
@@ -3015,6 +3027,15 @@ export default function WarehouseOrders() {
 
               {/* Stage-Specific Fulfillment Action Area */}
               <section className="warehouse-modal-action-deck" aria-label="Fulfillment actions">
+                {modalOrder.status === "placed" && (
+                  <div>
+                    <strong>Awaiting order approval</strong>
+                    <p>Packing becomes available once this order is approved.</p>
+                    {canReviewOrders
+                      ? <Link className="text-button" to={`/orders?status=placed&review=${encodeURIComponent(modalOrder.id)}`}>Review in Orders</Link>
+                      : <p>Ask the order approver to review {formatOrderRef(modalOrder)} in Orders.</p>}
+                  </div>
+                )}
                 {/* 1. Confirmed / Ready to Pack -> Step 1: Order status */}
                 {modalOrder.status === "confirmed" && (
                   <div

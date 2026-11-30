@@ -21,7 +21,9 @@ import {
 
 const router = Router();
 const defaultStatuses: OrderStatus[] = ["confirmed", "packed"];
-const allEligibleStatuses: OrderStatus[] = ["confirmed", "packed", "out_for_delivery", "delivered"];
+const pendingStatuses: OrderStatus[] = ["placed", "confirmed"];
+// A placed order is visible for planning, but still needs approval before packing.
+const warehouseReadStatuses: OrderStatus[] = [...pendingStatuses, "packed", "out_for_delivery", "delivered"];
 
 const warehouseOrderSelect = {
   companySalesOrders: companyOrderSummary,
@@ -298,14 +300,16 @@ router.get("/warehouse-orders", async (req, res) => {
   res.setHeader("Pragma", "no-cache");
   res.setHeader("Expires", "0");
   const requestedStatus = typeof req.query.status === "string" ? req.query.status : undefined;
-  if (requestedStatus && requestedStatus !== "all" && !allEligibleStatuses.includes(requestedStatus as OrderStatus)) {
+  if (requestedStatus && requestedStatus !== "all" && requestedStatus !== "pending"
+    && !warehouseReadStatuses.includes(requestedStatus as OrderStatus)) {
     return res.status(400).json({ error: "Invalid warehouse order status" });
   }
 
-  const statusFilter = requestedStatus === "all"
-    ? { in: allEligibleStatuses }
-    : requestedStatus
-      ? (requestedStatus as OrderStatus)
+  const groupedStatuses = requestedStatus === "all" ? warehouseReadStatuses
+    : requestedStatus === "pending" ? pendingStatuses
+      : undefined;
+  const statusFilter = groupedStatuses ? { in: groupedStatuses }
+    : requestedStatus ? (requestedStatus as OrderStatus)
       : { in: defaultStatuses };
 
   const warehouseCode = typeof req.query.warehouseCode === "string" && req.query.warehouseCode !== "all"
@@ -406,7 +410,7 @@ router.get("/warehouse-orders/:id", async (req, res) => {
   res.setHeader("Pragma", "no-cache");
   res.setHeader("Expires", "0");
   const order = await prisma.order.findFirst({
-    where: { id: req.params.id, status: { in: allEligibleStatuses } },
+    where: { id: req.params.id, status: { in: warehouseReadStatuses } },
     select: warehouseOrderSelect,
   });
   if (!order) return res.status(404).json({ error: "Order not found" });

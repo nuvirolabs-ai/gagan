@@ -290,6 +290,10 @@ describe("company order lifecycle", () => {
     expect(checkout.body.order.status).toBe("placed");
     const documents = await readCompanyOrders(orderId);
     const warehouse = `/admin/warehouse-orders/${orderId}`;
+    const overview = await request(server).get("/admin/warehouse-orders").query({ status: "all" }).set("Authorization", admin).expect(200);
+    expect(overview.body.orders.find((order: { id: string }) => order.id === orderId)).toMatchObject({
+      status: "placed", companySalesOrders: [{ company: JT }, { company: PI }],
+    });
     await request(server).post(`${warehouse}/pack`).set("Authorization", admin).expect(409);
     await request(server).post(`/admin/orders/${orderId}/approve`).set("Authorization", admin).expect(200);
     await request(server).post(`${warehouse}/pack`).set("Authorization", admin).expect(200);
@@ -434,6 +438,10 @@ describe("company order lifecycle", () => {
       }).expect(201);
     const { id, status } = checkout.body.order;
     expect(status).toBe("placed");
+    const pending = await request(server).get("/admin/warehouse-orders").query({ status: "pending" }).set("Authorization", admin).expect(200);
+    expect(pending.body.orders.find((order: { id: string }) => order.id === id)).toMatchObject({
+      status: "placed", companySalesOrders: [{ company: JT }],
+    });
     const [jain] = await readCompanyOrders(id);
     expect(jain.company).toBe(JT);
     const rice = jain.items.find(item => item.variantId === variants.get("R"))!;

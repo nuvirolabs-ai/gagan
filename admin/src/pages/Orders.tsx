@@ -281,7 +281,7 @@ function AdminOrders() {
   const [salespersonFilter, setSalespersonFilter] = useState<string>("all");
   const [warehouses, setWarehouses] = useState<Array<{ code: string; name: string; city: string }>>(() => cachedAdminWarehouses);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [reviewId, setReviewId] = useState<string | null>(null);
+  const [reviewId, setReviewId] = useState(() => searchParams.get("review"));
   const [detailId, setDetailId] = useState<string | null>(null);
   const [loading, setLoading] = useState(() => !cachedQueueData[TABS.some((item) => item.key === requestedTab) ? requestedTab! : "placed"]);
   const [error, setError] = useState<string | null>(null);

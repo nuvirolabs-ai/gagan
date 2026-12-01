@@ -83,7 +83,6 @@ export default function RepReviewOrderScreen({ route, navigation }: any) {
     : cartTotal;
   const quoteTotal = quote ? Number(quote.snapshot?.total) : undefined;
   const rawTotal = quoteTotal ?? displayTotal;
-  const finalTotal = Math.max(0, rawTotal - couponDiscount);
 
   const getSelectedDispatchDate = () => {
     if (dispatchDateOption === "any") return null;
@@ -94,10 +93,14 @@ export default function RepReviewOrderScreen({ route, navigation }: any) {
     return d.toISOString();
   };
 
+  const couponsUnavailable = Boolean(quote?.snapshot?.routing) || proposalDemandMode;
+  const canApplyCoupon = quoteReady && !couponsUnavailable && !quote?.acceptedAt;
+  const finalTotal = Math.max(0, rawTotal - (canApplyCoupon ? couponDiscount : 0));
+
   const applyCouponCode = () => {
     setCouponError("");
     const trimmed = couponInput.trim();
-    if (!trimmed) return;
+    if (!trimmed || !canApplyCoupon) return;
     const res = evaluateCoupon(trimmed, rawTotal);
     if (!res.valid) {
       setCouponError(res.friendlyMessage || "Invalid coupon code");
@@ -116,7 +119,9 @@ export default function RepReviewOrderScreen({ route, navigation }: any) {
   };
 
   useEffect(() => {
-    if (appliedCoupon) {
+    if (appliedCoupon && couponsUnavailable) {
+      removeCoupon();
+    } else if (appliedCoupon && quoteReady) {
       const res = evaluateCoupon(appliedCoupon.code, rawTotal);
       if (res.valid) {
         setCouponDiscount(res.discountAmount);
@@ -124,7 +129,7 @@ export default function RepReviewOrderScreen({ route, navigation }: any) {
         removeCoupon();
       }
     }
-  }, [rawTotal, appliedCoupon?.code]);
+  }, [rawTotal, appliedCoupon?.code, couponsUnavailable, quoteReady]);
 
   const demandPricesReady = !proposalDemandMode || displayLines.every((line: any) => Number.isFinite(line.unitPrice) && line.unitPrice > 0);
   const basket = JSON.stringify(activeLines.map((line: any) => ({ variantId: line.variantId, qty: line.qty })));
@@ -330,7 +335,7 @@ export default function RepReviewOrderScreen({ route, navigation }: any) {
           activeLines.map((line: any) => ({ variantId: line.variantId, qty: line.qty })),
           checkoutKey.current,
           checkoutCommercialReference(quote),
-          appliedCoupon?.code,
+          canApplyCoupon ? appliedCoupon?.code : undefined,
           {
             dispatchDate: getSelectedDispatchDate(),
             transportName: transportName.trim() || null,
@@ -367,7 +372,7 @@ export default function RepReviewOrderScreen({ route, navigation }: any) {
       submitLock.current = false;
       setPlacing(false);
     }
-  }, [activeLines, activeVisitId, appliedCoupon, clearCart, intentId, navigation, proposalDemandMode, proposalIntent, quote, quoteError, quoteReady, refreshQuote, retailerId, retailerName, t, placing, dispatchDateOption, transportName, remarks]);
+  }, [activeLines, activeVisitId, appliedCoupon, canApplyCoupon, clearCart, intentId, navigation, proposalDemandMode, proposalIntent, quote, quoteError, quoteReady, refreshQuote, retailerId, retailerName, t, placing, dispatchDateOption, transportName, remarks]);
 
   const handleFeedbackComplete = () => {
     setShowVisitFeedback(false);
@@ -413,6 +418,13 @@ export default function RepReviewOrderScreen({ route, navigation }: any) {
             ? "This demand was punched before retailer approval. Confirm the current pricing and continue through the normal order checks."
             : "Check quantities and the manager-confirmed commercial quote before placing."}</Text>
         </View>
+
+        {(schemePreview?.unavailableRewards ?? []).map((reward: { schemeId: string; schemeName: string }) => (
+          <Surface key={reward.schemeId}>
+            <Text style={styles.schemeTitle}>{reward.schemeName}</Text>
+            <Text>The free item is unavailable in the required pack size. You can continue with the paid items.</Text>
+          </Surface>
+        ))}
 
         {((schemePreview?.freeItems?.length ?? 0) > 0 || (schemePreview?.appliedDiscounts?.length ?? 0) > 0) ? (
           <View style={styles.schemeCard}>
@@ -484,7 +496,9 @@ export default function RepReviewOrderScreen({ route, navigation }: any) {
 
         <Surface style={styles.couponSurface}>
           <SectionHeader title="Coupon Discount" />
-          {appliedCoupon ? (
+          {couponsUnavailable ? (
+            <Text style={styles.couponErrorText}>{proposalDemandMode ? "Coupons are unavailable on converted proposals." : "Coupons are unavailable for this billing setup. You can place the order at the quoted total."}</Text>
+          ) : appliedCoupon && canApplyCoupon ? (
             <View style={styles.couponAppliedRow}>
               <View style={{ flex: 1 }}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
@@ -510,11 +524,11 @@ export default function RepReviewOrderScreen({ route, navigation }: any) {
                     if (couponError) setCouponError("");
                   }}
                   autoCapitalize="characters"
-                  editable={!placing}
+                  editable={!placing && canApplyCoupon}
                 />
                 <TouchableOpacity
-                  style={[styles.applyBtn, !couponInput.trim() && styles.applyBtnDisabled]}
-                  disabled={!couponInput.trim() || placing}
+                  style={[styles.applyBtn, (!couponInput.trim() || !canApplyCoupon) && styles.applyBtnDisabled]}
+                  disabled={!couponInput.trim() || placing || !canApplyCoupon}
                   onPress={applyCouponCode}
                 >
                   <Text style={styles.applyBtnText}>Apply</Text>
@@ -524,7 +538,7 @@ export default function RepReviewOrderScreen({ route, navigation }: any) {
             </View>
           )}
 
-          {appliedCoupon && couponDiscount > 0 ? (
+          {canApplyCoupon && appliedCoupon && couponDiscount > 0 ? (
             <View style={styles.couponSummary}>
               <View style={styles.couponRow}>
                 <Text style={styles.couponLabel}>Subtotal:</Text>
@@ -624,7 +638,7 @@ export default function RepReviewOrderScreen({ route, navigation }: any) {
         <View style={styles.actions}>
           <SecondaryButton label="Back to products" onPress={() => navigation.goBack()} disabled={placing} />
           <PrimaryButton
-            label={placing ? "Placing…" : proposalDemandMode ? "Complete order" : appliedCoupon ? `Place order (${inr(finalTotal)})` : "Place order"}
+            label={placing ? "Placing…" : proposalDemandMode ? "Complete order" : canApplyCoupon && appliedCoupon ? `Place order (${inr(finalTotal)})` : "Place order"}
             icon={placing ? undefined : "checkmark-circle-outline"}
             disabled={placing || !demandPricesReady || !(proposalDemandMode && proposalIntent?.conversionCommercialQuoteId && quote?.acceptedAt) && !canSubmitQuote({ lineCount: activeLines.length, quoteReady, placing, quote })}
             onPress={() => void submit()}

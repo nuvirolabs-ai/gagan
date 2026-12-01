@@ -189,10 +189,13 @@ export default function CartScreen({ navigation }: any) {
   const belowMin = payable > 0 && payable < (config.minOrderValue ?? 0);
   const canCheckout = canSubmitQuote({lineCount:lines.length,quoteReady,placing,belowMinimum:belowMin,quote});
 
+  const couponsUnavailable = Boolean(quote?.snapshot?.routing);
+  const canApplyCoupon = quoteReady && !couponsUnavailable && !quote?.acceptedAt;
+
   const applyCouponCode = () => {
     setCouponError("");
     const trimmed = couponInput.trim();
-    if (!trimmed) return;
+    if (!trimmed || !canApplyCoupon) return;
     const res = evaluateCoupon(trimmed, payable);
     if (!res.valid) {
       setCouponError(res.friendlyMessage || "Invalid coupon code");
@@ -211,7 +214,9 @@ export default function CartScreen({ navigation }: any) {
   };
 
   useEffect(() => {
-    if (appliedCoupon) {
+    if (appliedCoupon && couponsUnavailable) {
+      removeCoupon();
+    } else if (appliedCoupon && quoteReady) {
       const res = evaluateCoupon(appliedCoupon.code, payable);
       if (res.valid) {
         setCouponDiscount(res.discountAmount);
@@ -219,9 +224,9 @@ export default function CartScreen({ navigation }: any) {
         removeCoupon();
       }
     }
-  }, [payable, appliedCoupon?.code]);
+  }, [payable, appliedCoupon?.code, couponsUnavailable, quoteReady]);
 
-  const finalPayable = Math.max(0, payable - couponDiscount);
+  const finalPayable = Math.max(0, payable - (canApplyCoupon ? couponDiscount : 0));
 
   const handleCheckout = async () => {
     if (submitting.current || !canCheckout) return;
@@ -252,7 +257,7 @@ export default function CartScreen({ navigation }: any) {
         freshLines.map((l) => ({ variantId: l.variantId, qty: l.qty })),
         checkoutKey.current,
         quote ? {quoteId:quote.id,revision:quote.revision}:undefined,
-        appliedCoupon?.code,
+        canApplyCoupon ? appliedCoupon?.code : undefined,
         {
           dispatchDate: getSelectedDispatchDate(),
           transportName: transportName.trim() || null,
@@ -348,6 +353,13 @@ export default function CartScreen({ navigation }: any) {
           </TouchableOpacity>
         )}
 
+        {(schemePreview?.unavailableRewards ?? []).map((reward: { schemeId: string; schemeName: string }) => (
+          <View key={reward.schemeId} style={styles.couponCard}>
+            <Text style={styles.schemeTitle}>{reward.schemeName}</Text>
+            <Text>The free item is unavailable in the required pack size. You can continue with the paid items.</Text>
+          </View>
+        ))}
+
         {((schemePreview?.freeItems?.length ?? 0) > 0 || (schemePreview?.appliedDiscounts?.length ?? 0) > 0) ? (
           <View style={styles.schemeCard}>
             {(schemePreview?.freeItems ?? []).map((fi: any, idx: number) => (
@@ -413,7 +425,9 @@ export default function CartScreen({ navigation }: any) {
             <Text style={styles.couponTitle}>Have a coupon code?</Text>
           </View>
 
-          {appliedCoupon ? (
+          {couponsUnavailable ? (
+            <Text style={styles.couponErrorText}>Coupons are unavailable for this billing setup. You can place the order at the quoted total.</Text>
+          ) : appliedCoupon && canApplyCoupon ? (
             <View style={styles.couponAppliedRow}>
               <View style={{ flex: 1 }}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
@@ -439,11 +453,11 @@ export default function CartScreen({ navigation }: any) {
                     if (couponError) setCouponError("");
                   }}
                   autoCapitalize="characters"
-                  editable={!placing}
+                  editable={!placing && canApplyCoupon}
                 />
                 <TouchableOpacity
-                  style={[styles.applyBtn, !couponInput.trim() && styles.applyBtnDisabled]}
-                  disabled={!couponInput.trim() || placing}
+                  style={[styles.applyBtn, (!couponInput.trim() || !canApplyCoupon) && styles.applyBtnDisabled]}
+                  disabled={!couponInput.trim() || placing || !canApplyCoupon}
                   onPress={applyCouponCode}
                 >
                   <Text style={styles.applyBtnText}>Apply</Text>
@@ -542,7 +556,7 @@ export default function CartScreen({ navigation }: any) {
             <Text style={styles.sumLabel}>{t("cart.subtotal")}</Text>
             <Text style={styles.sumValue}>{inr(total)}</Text>
           </View>
-          {couponDiscount > 0 && appliedCoupon && (
+          {canApplyCoupon && couponDiscount > 0 && appliedCoupon && (
             <View style={styles.sumRow}>
               <Text style={[styles.sumLabel, { color: colors.greenDeep, fontWeight: "600" }]}>
                 Coupon ({appliedCoupon.code})

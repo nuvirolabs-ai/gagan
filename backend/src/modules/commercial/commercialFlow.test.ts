@@ -125,12 +125,19 @@ describe("Wave 1B authoritative commercial lifecycle",()=>{
   await prisma.variant.update({where:{id:variants[0]},data:{unitsPerCase:30,gstPercent:5,sellingEntity:"jain_traders"}});
   await prisma.priceList.update({where:{tierId_variantId:{tierId:tier,variantId:variants[0]}},data:{price:10000}});
  });
- it("requires manager freight and latest reviewed revision",async()=>{
-  const q=await quoteFor(retailer,[{variantId:variants[0],qty:1}]);
-  const result=await createOrderForRetailer(retailer,[{variantId:variants[0],qty:1}],"retailer",undefined,undefined,randomUUID(),{quoteId:q!.id,revision:q!.revision});
-  expect(result).toMatchObject({ok:false,body:{error:"manager_freight_confirmation_required"}});
-  const ready=await setFreight(q!.id,1,{entity:"jain_traders",amount:"0",gstPercent:"0",recordedQuintals:"0.3",recordedKilometres:"0"},staff);
-  expect(await createOrderForRetailer(retailer,[{variantId:variants[0],qty:1}],"retailer",undefined,undefined,randomUUID(),{quoteId:ready.id,revision:1})).toMatchObject({ok:false,body:{error:"quote_changed_or_expired"}});
+ it("allows placement before freight is confirmed and still requires the latest quote revision",async()=>{
+  const items = [{ variantId: variants[0], qty: 1 }];
+  const pending = await quoteFor(retailer, items);
+  expect(snapshot(pending!.snapshot)?.freight).toBeNull();
+  const placed = await createOrderForRetailer(retailer,items,"retailer",undefined,undefined,randomUUID(),{quoteId:pending!.id,revision:pending!.revision});
+  expect(placed).toMatchObject({ok:true});
+
+  const quote = await quoteFor(retailer, items);
+  const reviewed = await setFreight(quote!.id,quote!.revision,{entity:"jain_traders",amount:"0",gstPercent:"0",recordedQuintals:"0.3",recordedKilometres:"0"},staff);
+  expect(await createOrderForRetailer(retailer,items,"retailer",undefined,undefined,randomUUID(),{quoteId:reviewed.id,revision:quote!.revision}))
+   .toMatchObject({ok:false,body:{error:"quote_changed_or_expired"}});
+  expect(await createOrderForRetailer(retailer,items,"retailer",undefined,undefined,randomUUID(),{quoteId:reviewed.id,revision:reviewed.revision}))
+   .toMatchObject({ok:true});
  });
  it("permits an explicitly approved pre-GST order but blocks invoice creation before mutation",async()=>{
   await prisma.retailer.update({where:{id:retailer},data:{deliveryCity:"Bhopal"}});

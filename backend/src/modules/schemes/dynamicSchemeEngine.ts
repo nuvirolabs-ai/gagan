@@ -18,6 +18,7 @@ export interface DynamicFreeGoodsItem {
 
 export interface DynamicSchemeEvaluationResult {
   freeItems: DynamicFreeGoodsItem[];
+  unavailableRewards?: Array<{ schemeId: string; schemeName: string }>;
   appliedDiscounts: Array<{
     schemeId: string;
     schemeName: string;
@@ -179,14 +180,12 @@ async function resolveLowestPricedFreeReward(
   if (allowedPacks.length > 0 && tx.variant?.findFirst) {
     for (const candidateItem of tiedCheapest) {
       for (const packKg of allowedPacks) {
+        if (!new Prisma.Decimal(freeWeightKg).mod(packKg).isZero()) continue;
         const candidate = await tx.variant.findFirst({
           where: {
             productId: candidateItem.productId,
             catalogStatus: "active",
-            OR: [
-              { unitWeightKg: packKg },
-              { unitSize: { contains: `${packKg} KG`, mode: "insensitive" } },
-            ],
+            unitWeightKg: packKg,
           },
           include: { product: true },
         });
@@ -200,29 +199,13 @@ async function resolveLowestPricedFreeReward(
     }
   }
 
-  // Fallback directly to the cheapest purchased variant itself (never substitute a more expensive product).
+  // A reward may use the purchased pack only when the scheme allows any
+  // packaging and the reward can be fulfilled in whole cases.
   if (!selectedVariant) {
-    const fallbackCaseKg = cheapestLine.caseWeightKg || 1;
-    const isExactCases = freeWeightKg >= fallbackCaseKg && Math.abs(freeWeightKg % fallbackCaseKg) < 0.001;
-    const qtyOrdered = isExactCases ? Math.round(freeWeightKg / fallbackCaseKg) : 1;
-    const effectiveWeight = isExactCases ? freeWeightKg : freeWeightKg;
-    const packDesc = cheapestLine.variant.unitSize
-      ? `${effectiveWeight} KG Free (${cheapestLine.productName} · ${cheapestLine.variant.unitSize})`
-      : `${effectiveWeight} KG Free (${cheapestLine.productName})`;
-
-    return {
-      schemeId: scheme.id,
-      schemeCode: isBagBasis ? "CATEGORY_BAGS_FREE_SKU" : "CATEGORY_WEIGHT_FREE_SKU",
-      schemeName: scheme.name,
-      schemeHeadline: scheme.headline,
-      schemeDescription: scheme.description || `${effectiveWeight} KG Free ${cheapestLine.productName}`,
-      variantId: cheapestLine.variantId,
-      variantName: cheapestLine.productName,
-      packDescription: packDesc,
-      qtyOrdered,
-      packUnitKg: isExactCases ? fallbackCaseKg : effectiveWeight,
-      freeWeightKg: effectiveWeight,
-      qualifyingVariantIds: matchingItems.map((m) => m.variantId),
+    if (pkgMode !== "any" || !new Prisma.Decimal(freeWeightKg).mod(cheapestLine.caseWeightKg).isZero()) return null;
+    selectedVariant = {
+      ...cheapestLine.variant,
+      unitSize: cheapestLine.variant.unitSize ?? "Case",
       routingClass: cheapestLine.variant.routingClass ?? null,
     };
   }
@@ -331,6 +314,7 @@ export async function evaluateDynamicSchemesForOrder(
   const variantMap = new Map(variantsWithProduct.map((v) => [v.id, v]));
   const freeItems: DynamicFreeGoodsItem[] = [];
   const appliedDiscounts: Array<{ schemeId: string; schemeName: string; discountAmount: number }> = [];
+  const unavailableRewards: NonNullable<DynamicSchemeEvaluationResult["unavailableRewards"]> = [];
   const qualifiedSchemes: NonNullable<DynamicSchemeEvaluationResult["qualifiedSchemes"]> = [];
 
   for (const scheme of activeSchemes) {
@@ -418,6 +402,8 @@ export async function evaluateDynamicSchemesForOrder(
           ruleType: scheme.ruleType,
           summary,
         });
+      } else {
+        unavailableRewards.push({ schemeId: scheme.id, schemeName: scheme.name });
       }
     } else if (scheme.rewardType === "free_goods" && scheme.freeVariantId) {
       const code =
@@ -470,6 +456,7 @@ export async function evaluateDynamicSchemesForOrder(
     freeItems,
     appliedDiscounts,
     qualifiedSchemes,
+    ...(unavailableRewards.length ? { unavailableRewards } : {}),
   };
 }
 

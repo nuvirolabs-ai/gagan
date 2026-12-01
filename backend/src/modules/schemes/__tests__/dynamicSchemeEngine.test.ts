@@ -65,20 +65,10 @@ function makeFakeTx(schemes: any[], allVariants: any[]) {
     },
     variant: {
       findFirst: vi.fn().mockImplementation(async ({ where }: any) => {
-        const pid = where?.productId;
-        const ors: any[] = where?.OR ?? [];
-        return (
-          allVariants.find((v) => {
-            if (pid && v.productId !== pid) return false;
-            return ors.some((cond) => {
-              if (cond.unitWeightKg != null) return Number(v.unitWeightKg) === Number(cond.unitWeightKg);
-              if (cond.unitSize?.contains) {
-                return String(v.unitSize || "").toLowerCase().includes(String(cond.unitSize.contains).toLowerCase());
-              }
-              return false;
-            });
-          }) ?? null
-        );
+        return allVariants.find((variant) =>
+          variant.productId === where.productId &&
+          Number(variant.unitWeightKg) === Number(where.unitWeightKg)
+        ) ?? null;
       }),
       findUnique: vi.fn().mockImplementation(async ({ where }: any) => allVariants.find((v) => v.id === where?.id) ?? null),
     },
@@ -160,7 +150,7 @@ describe("Dynamic Trade Scheme Engine", () => {
     expect(resTooFewBags.freeItems).toEqual([]);
   });
 
-  it("never skips the lowest-priced purchased SKU (Broken ₹51/kg) in favor of pricier 5kg SKUs (Classic ₹94/kg)", async () => {
+  it("reports an unavailable reward when the cheapest purchased SKU has no eligible pack", async () => {
     const { broken, classic5x4, regular, excellent } = makeRiceCatalog();
     const weightScheme = {
       ...activeWindow,
@@ -196,10 +186,9 @@ describe("Dynamic Trade Scheme Engine", () => {
       priceMap
     );
 
-    expect(res.freeItems).toHaveLength(1);
-    expect(res.freeItems[0].variantId).toBe(broken.id);
-    expect(res.freeItems[0].variantName).toBe("Gagan Basmati Rice Broken");
-    expect(res.freeItems[0].freeWeightKg).toBe(10);
+    expect(res.freeItems).toEqual([]);
+    expect(res.qualifiedSchemes).toEqual([]);
+    expect(res.unavailableRewards).toEqual([{ schemeId: weightScheme.id, schemeName: weightScheme.name }]);
   });
 
   it("does not multiply 5kg x 4 master bag cases into 40kg when granting 10kg free", async () => {

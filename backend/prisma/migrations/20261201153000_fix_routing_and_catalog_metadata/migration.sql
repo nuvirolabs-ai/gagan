@@ -2,29 +2,30 @@
 -- active SKU fails commercial quote generation with ROUTING_DATA_NOT_READY or
 -- dual routingClass + sellingEntity conflicts.
 
--- 1. Fixed-policy routing classes (INSTANT_MIX, LAXMI_TOOR) and fixed-entity
---    variants must never retain a per-SKU routingBagEquivalent.
-UPDATE "Variant"
-SET "routingBagEquivalent" = NULL
-WHERE "routingBagEquivalent" IS NOT NULL
-  AND (
-    "routingClass" IN ('INSTANT_MIX', 'LAXMI_TOOR')
-    OR "sellingEntity" IS NOT NULL
-  );
-
--- 2. Dynamic routing variants cannot simultaneously carry a static sellingEntity.
-UPDATE "Variant"
-SET "sellingEntity" = NULL
-WHERE "sellingEntity" IS NOT NULL
-  AND "routingClass" IN ('OTHER', 'LAXMI_TOOR', 'INSTANT_MIX');
-
--- 3. Ensure every OTHER routing variant has a positive routingBagEquivalent.
+-- 1. Ensure every OTHER routing variant has a positive routingBagEquivalent
+--    before clearing any conflicting static sellingEntity.
 UPDATE "Variant"
 SET "routingBagEquivalent" = 1.000
 WHERE "routingClass" = 'OTHER'
   AND ("routingBagEquivalent" IS NULL OR "routingBagEquivalent" <= 0);
 
--- 4. Backfill missing Variant.listRate / listRateBasis from active PriceList rows
+-- 2. Fixed-policy routing classes (INSTANT_MIX, LAXMI_TOOR) and legacy rows
+--    without a routingClass must not retain a per-SKU routingBagEquivalent.
+UPDATE "Variant"
+SET "routingBagEquivalent" = NULL
+WHERE "routingBagEquivalent" IS NOT NULL
+  AND (
+    "routingClass" IS NULL
+    OR "routingClass" IN ('INSTANT_MIX', 'LAXMI_TOOR')
+  );
+
+-- 3. Dynamic routing variants cannot simultaneously carry a static sellingEntity.
+UPDATE "Variant"
+SET "sellingEntity" = NULL
+WHERE "sellingEntity" IS NOT NULL
+  AND "routingClass" IN ('OTHER', 'LAXMI_TOOR', 'INSTANT_MIX');
+
+-- 4. Backfill missing Variant.listRate / listRateBasis from PriceList rows
 --    where catalog variants have tier pricing but null listRate.
 UPDATE "Variant" AS v
 SET

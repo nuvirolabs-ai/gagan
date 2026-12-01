@@ -306,11 +306,21 @@ export async function evaluateDynamicSchemesForOrder(
   variantsWithProduct: SchemeVariantRecord[],
   effectivePricePerCase: Map<string, number>,
   retailerTierId?: string,
-  retailerTerritory?: string
+  retailerTerritory?: string,
+  lockForOrder = false,
 ): Promise<DynamicSchemeEvaluationResult> {
   const now = new Date();
+  const utcTimestamp = now.toISOString();
+  // Let a pause/delete finish before evaluating its reward, or let an order
+  // already applying the scheme finish before the admin change is committed.
+  const locked = lockForOrder ? await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT id FROM "Scheme"
+    WHERE active AND "startsAt" <= ${utcTimestamp}::timestamp AND "endsAt" >= ${utcTimestamp}::timestamp
+    ORDER BY id FOR SHARE
+  ` : undefined;
   const activeSchemes = await tx.scheme.findMany({
     where: {
+      ...(locked ? { id: { in: locked.map(scheme => scheme.id) } } : {}),
       active: true,
       startsAt: { lte: now },
       endsAt: { gte: now },

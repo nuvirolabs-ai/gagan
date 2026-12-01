@@ -12,9 +12,10 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
+import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import * as Location from "expo-location";
 
-import { repApi } from "../api/repClient";
+import { ApiError, repApi } from "../api/repClient";
 import { useLanguage } from "../i18n/LanguageContext";
 import { colors, radius, spacing, type } from "../theme";
 import { PrimaryButton, SecondaryButton } from "./ui";
@@ -25,6 +26,11 @@ type Evidence = {
   createdAt: string;
   latitude?: number | string | null;
   longitude?: number | string | null;
+};
+
+type PendingPhoto = {
+  taskId: string;
+  input: Parameters<typeof repApi.uploadTaskEvidence>[1];
 };
 
 export default function TaskEvidenceSheet({
@@ -43,6 +49,8 @@ export default function TaskEvidenceSheet({
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [pendingPhoto, setPendingPhoto] = useState<PendingPhoto | null>(null);
+  const currentTask = visible ? task?.id : undefined;
 
   const refresh = useCallback(async () => {
     if (!task?.id) return;
@@ -62,6 +70,28 @@ export default function TaskEvidenceSheet({
     if (visible) void refresh();
   }, [visible, refresh]);
 
+  useEffect(() => {
+    setPendingPhoto(null);
+  }, [currentTask]);
+
+  const upload = async (photo: PendingPhoto) => {
+    try {
+      await repApi.uploadTaskEvidence(photo.taskId, photo.input);
+    } catch (error) {
+      const unavailable = !(error instanceof ApiError) || error.status === 429 || error.status >= 500;
+      if (!unavailable) setPendingPhoto(null);
+      const code = error instanceof ApiError ? error.body?.error : undefined;
+      const message = code === "task_not_found" || code === "task_already_closed" || code === "task_retailer_required"
+        ? t("taskEvidence.taskUnavailable")
+        : unavailable ? t("taskEvidence.retryUploadHint") : t("taskEvidence.rejectedPhoto");
+      Alert.alert(t("taskEvidence.title"), message);
+      return;
+    }
+    setPendingPhoto(null);
+    await refresh();
+    onChanged();
+  };
+
   const choosePhoto = async (source: "camera" | "library") => {
     if (!task?.id || saving) return;
     setSaving(true);
@@ -74,35 +104,43 @@ export default function TaskEvidenceSheet({
         }
       }
       const result = source === "camera"
-        ? await ImagePicker.launchCameraAsync({ mediaTypes: ["images"], base64: true, quality: 0.75 })
+        ? await ImagePicker.launchCameraAsync({ mediaTypes: ["images"] })
         : await ImagePicker.launchImageLibraryAsync({
             mediaTypes: ["images"],
-            base64: true,
-            quality: 0.75,
             preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
           });
       if (result.canceled) return;
 
       const asset = result.assets[0];
-      const contentType = asset.mimeType === "image/jpg" ? "image/jpeg" : asset.mimeType ?? "image/jpeg";
-      if (!asset.base64 || asset.base64.length > 6_000_000 || !["image/jpeg", "image/png", "image/webp"].includes(contentType)) {
+      const context = ImageManipulator.manipulate(asset.uri);
+      if (Math.max(asset.width, asset.height) > 1600) {
+        context.resize(asset.width >= asset.height ? { width: 1600 } : { height: 1600 });
+      }
+      const image = await context.renderAsync();
+      const prepared = await image.saveAsync({ format: SaveFormat.JPEG, compress: 0.72, base64: true });
+      if (!prepared.base64 || prepared.base64.length > 6_000_000) {
         Alert.alert(t("taskEvidence.title"), t("taskEvidence.invalidPhoto"));
         return;
       }
 
       const location = await locationIfAlreadyGranted();
-      await repApi.uploadTaskEvidence(task.id, {
-        contentType,
-        bodyBase64: asset.base64,
-        ...(location ?? {}),
-      });
-      await refresh();
-      onChanged();
+      const photo = {
+        taskId: task.id,
+        input: { contentType: "image/jpeg", bodyBase64: prepared.base64, ...location },
+      };
+      setPendingPhoto(photo);
+      await upload(photo);
     } catch {
-      Alert.alert(t("taskEvidence.title"), t("taskEvidence.uploadError"));
+      Alert.alert(t("taskEvidence.title"), t("taskEvidence.rejectedPhoto"));
     } finally {
       setSaving(false);
     }
+  };
+
+  const retryUpload = async () => {
+    if (!pendingPhoto || pendingPhoto.taskId !== currentTask || saving) return;
+    setSaving(true);
+    try { await upload(pendingPhoto); } finally { setSaving(false); }
   };
 
   return (
@@ -129,6 +167,9 @@ export default function TaskEvidenceSheet({
 
           <View style={styles.evidenceHeader}>
             <Text style={styles.sectionLabel}>{t("taskEvidence.savedPhotos")}</Text>
+            {pendingPhoto && pendingPhoto.taskId === currentTask && !saving && (
+              <SecondaryButton label={t("taskEvidence.retryUpload")} icon="refresh-outline" onPress={() => void retryUpload()} />
+            )}
             {!loading && evidence.length > 0 ? <Text style={styles.count}>{evidence.length}</Text> : null}
           </View>
           {loading ? (

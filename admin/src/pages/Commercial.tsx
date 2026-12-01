@@ -547,13 +547,17 @@ export default function Commercial() {
     }
   };
 
-  const handleToggleSchemeActive = async (schemeId: string) => {
+  const handleToggleSchemeActive = async (schemeId: string, active: boolean) => {
+    setBusy(true);
+    setError("");
     try {
-      const res = await api.toggleSchemeActive(schemeId);
-      setNotice(res.message ?? "Scheme status toggled.");
+      await api.updateScheme(schemeId, { active });
+      setNotice(active ? "Scheme activated." : "Scheme paused. New orders will no longer receive this offer.");
       await loadSchemes();
     } catch (err: any) {
-      setError(err.message ?? "Failed to toggle scheme status");
+      setError(err.message ?? "Failed to change scheme status");
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -1483,7 +1487,8 @@ export default function Commercial() {
                                 type="button"
                                 className="sm secondary"
                                 style={{ fontSize: 11 }}
-                                onClick={() => void handleToggleSchemeActive(s.id)}
+                                disabled={busy}
+                                onClick={() => void handleToggleSchemeActive(s.id, !s.active)}
                               >
                                 {s.active ? "Pause" : "Activate"}
                               </button>

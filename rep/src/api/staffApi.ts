@@ -1,7 +1,8 @@
 import type { SessionStore } from "../auth/sessionStore";
+import type { SessionRequestOptions } from "../auth/sessionFetch";
 import { localDayKey } from "../dateOnly";
 
-export type ApiRequest = (path: string, options?: RequestInit, auth?: boolean) => Promise<any>;
+export type ApiRequest = (path: string, options?: SessionRequestOptions, auth?: boolean) => Promise<any>;
 
 export interface FieldCoordinates {
   latitude: number;
@@ -212,7 +213,9 @@ export function createStaffApi(request: ApiRequest, store: SessionStore) {
       latitude?: number;
       longitude?: number;
       accuracyMeters?: number;
-    }) => post(`/rep/field/tasks/${id}/evidence`, input),
+    }) => request(`/rep/field/tasks/${id}/evidence`, {
+      method: "POST", body: JSON.stringify(input), timeoutMs: 60_000,
+    }, true),
 
     trackingState: (permissionGranted: boolean) =>
       request(`/rep/field/tracking/state?permissionGranted=${permissionGranted ? "true" : "false"}`),

@@ -177,15 +177,7 @@ export default function RepReviewOrderScreen({ route, navigation }: any) {
         : await repApi.commercialQuote(retailerId, requestedItems);
       if (basketRef.current !== requestedBasket) return;
       applyQuote(result.quote);
-      if (result?.schemePreview) {
-        setSchemePreview(result.schemePreview);
-      } else if (typeof repApi.schemePreview === "function") {
-        repApi.schemePreview(retailerId, requestedItems)
-          .then((sp: any) => {
-            if (basketRef.current === requestedBasket) setSchemePreview(sp?.schemePreview ?? null);
-          })
-          .catch(() => {});
-      }
+      setSchemePreview(result.quote?.acceptedAt ? null : result.schemePreview ?? null);
       if (proposalDemandMode && !result.quote) {
         const catalog = await repApi.catalogFor(retailerId);
         if (basketRef.current !== requestedBasket) return;
@@ -237,6 +229,7 @@ export default function RepReviewOrderScreen({ route, navigation }: any) {
       const classification = classifyQuoteRefresh(result.quote);
       if (classification.kind === "accepted") {
         applyQuote(result.quote);
+        setSchemePreview(null);
         if (!silent && !proposalDemandMode) Alert.alert("Order already placed", "Check this retailer's recent orders before starting another checkout.");
         return "accepted";
       }
@@ -247,9 +240,10 @@ export default function RepReviewOrderScreen({ route, navigation }: any) {
         return "expired";
       }
       applyQuote(result.quote);
-      if (result?.schemePreview !== undefined) setSchemePreview(result.schemePreview);
+      setSchemePreview(result.schemePreview ?? null);
       return "updated";
     } catch {
+      if (quoteRef.current?.id === currentQuote.id) setSchemePreview(null);
       if (!silent) Alert.alert("Could not refresh quote", "Your basket is preserved. Retry when connected.");
       return "failed";
     } finally {
@@ -261,6 +255,31 @@ export default function RepReviewOrderScreen({ route, navigation }: any) {
   useFocusEffect(useCallback(() => {
     if (quoteRef.current) void refreshQuote({ silent: true });
   }, [refreshQuote]));
+
+  useFocusEffect(useCallback(() => {
+    if (!quoteReady || quote?.acceptedAt || !activeLines.length) return;
+    let active = true;
+    let checking = false;
+    const interval = setInterval(async () => {
+      if (checking || AppState.currentState !== "active") return;
+      if (quoteRef.current) {
+        await refreshQuote({ silent: true });
+        return;
+      }
+      checking = true;
+      try {
+        const result = await repApi.schemePreview(retailerId, JSON.parse(basket));
+        if (active && basketRef.current === basket && !quoteRef.current?.acceptedAt) {
+          setSchemePreview(result.schemePreview ?? null);
+        }
+      } catch {
+        if (active && basketRef.current === basket) setSchemePreview(null);
+      } finally {
+        checking = false;
+      }
+    }, 30_000);
+    return () => { active = false; clearInterval(interval); };
+  }, [activeLines.length, basket, quote?.acceptedAt, quoteReady, refreshQuote, retailerId]));
 
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (nextState) => {

@@ -574,6 +574,58 @@ describe("company order lifecycle", () => {
     expect(await service.autoConvertPendingIntents(params)).toEqual([]);
   });
 
+  it("stops previewing and awarding paused or deleted promotions even when checkout reuses a quote", async () => {
+    const pack = await prisma.variant.findUniqueOrThrow({ where: { id: variants.get("PROMO_RICE")! } });
+    const reward = await prisma.variant.create({
+      data: { productId: pack.productId, unitSize: "2kg", unit: "kg", unitsPerCase: 1, unitWeightKg: 2 },
+    });
+    const scheme = await prisma.scheme.create({ data: {
+      name: "Company order promotion lifecycle test", headline: "Rice reward", targetAmount: 0, discountAmount: 0,
+      ruleType: "product_qty", minQuantity: 7, qualifyingVariantId: pack.id,
+      rewardType: "free_goods", rewardValue: 1, freeVariantId: reward.id, targetAudience: "tier", targetTierId: tierId,
+      startsAt: new Date(0), endsAt: new Date(Date.now() + 60_000),
+    } });
+    try {
+      await setDestination("Indore");
+      const orderItems = items("PROMO_RICE:7");
+      const rep = `Bearer ${repToken}`;
+      const retailer = `Bearer ${retailerToken}`;
+      const admin = `Bearer ${adminToken}`;
+      const path = `/admin/promotions/schemes/${scheme.id}`;
+      const salesPreview = () => request(server).post("/rep/commercial/scheme-preview").set("Authorization", rep)
+        .send({ retailerId, items: orderItems }).expect(200);
+      const retailerPreview = () => request(server).post("/commercial/scheme-preview").set("Authorization", retailer)
+        .send({ items: orderItems }).expect(200);
+      const salesQuote = await request(server).post("/rep/commercial/quotes").set("Authorization", rep)
+        .send({ retailerId, items: orderItems }).expect(200);
+      expect(salesQuote.body.schemePreview.freeItems).toEqual([expect.objectContaining({ schemeId: scheme.id })]);
+
+      await request(server).put(path).set("Authorization", admin).send({ active: false }).expect(200);
+      await request(server).put(path).set("Authorization", admin).send({ active: false }).expect(200);
+      expect((await salesPreview()).body.schemePreview.freeItems).toEqual([]);
+      expect((await retailerPreview()).body.schemePreview.freeItems).toEqual([]);
+      const refreshed = await request(server).get(`/rep/commercial/quotes/${salesQuote.body.quote.id}`)
+        .set("Authorization", rep).expect("Cache-Control", "no-store").expect(200);
+      expect(refreshed.body.schemePreview.freeItems).toEqual([]);
+      const salesOrder = await request(server).post("/rep/orders").set("Authorization", rep).set("Idempotency-Key", randomUUID())
+        .send({ retailerId, items: orderItems, commercial: { quoteId: salesQuote.body.quote.id, revision: salesQuote.body.quote.revision } }).expect(201);
+      expect(await prisma.orderItem.count({ where: { orderId: salesOrder.body.order.id, variantId: reward.id } })).toBe(0);
+
+      await request(server).put(path).set("Authorization", admin).send({ active: true }).expect(200);
+      const retailerQuote = await request(server).post("/commercial/quotes").set("Authorization", retailer)
+        .send({ items: orderItems }).expect(200);
+      expect(retailerQuote.body.schemePreview.freeItems).toEqual([expect.objectContaining({ schemeId: scheme.id })]);
+      await request(server).delete(path).set("Authorization", admin).expect(200);
+      expect((await salesPreview()).body.schemePreview.freeItems).toEqual([]);
+      expect((await retailerPreview()).body.schemePreview.freeItems).toEqual([]);
+      const retailerOrder = await request(server).post("/orders").set("Authorization", retailer).set("Idempotency-Key", randomUUID())
+        .send({ items: orderItems, commercial: { quoteId: retailerQuote.body.quote.id, revision: retailerQuote.body.quote.revision } }).expect(201);
+      expect(await prisma.orderItem.count({ where: { orderId: retailerOrder.body.order.id, variantId: reward.id } })).toBe(0);
+    } finally {
+      await prisma.scheme.deleteMany({ where: { id: scheme.id } });
+    }
+  });
+
   it("bills a free pack to the firm that earned it without changing the money due", async () => {
     const pack = await prisma.variant.findUniqueOrThrow({ where: { id: variants.get("PROMO_RICE")! } });
     const rewardPack = await prisma.variant.create({

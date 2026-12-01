@@ -1,5 +1,7 @@
 import type { SessionStore, SessionTokens } from "./sessionStore";
 
+export type SessionRequestOptions = RequestInit & { timeoutMs?: number };
+
 interface SessionFetchOptions {
   baseUrl: string;
   refreshPath: string;
@@ -50,7 +52,8 @@ export function createSessionFetch(options: SessionFetchOptions) {
     return refreshPromise;
   }
 
-  async function request(path: string, requestOptions: RequestInit = {}, auth = true, allowRefresh = true): Promise<any> {
+  async function request(path: string, requestOptions: SessionRequestOptions = {}, auth = true, allowRefresh = true): Promise<any> {
+    const { timeoutMs = 20_000, ...fetchOptions } = requestOptions;
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
       ...(requestOptions.headers as Record<string, string> | undefined),
@@ -60,11 +63,11 @@ export function createSessionFetch(options: SessionFetchOptions) {
       if (current) headers.Authorization = `Bearer ${current.accessToken}`;
     }
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 20000);
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
     let response: Response;
     try {
       response = await fetcher(`${options.baseUrl}${path}`, {
-        ...requestOptions,
+        ...fetchOptions,
         headers,
         signal: requestOptions.signal ?? controller.signal,
       });

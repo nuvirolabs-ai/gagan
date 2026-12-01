@@ -78,6 +78,7 @@ router.post("/commercial/scheme-preview",requireAuth,async(req:AuthedRequest,res
   res.json({schemePreview:await previewDynamicSchemesForBasket(prisma,req.retailerId!,body.items)});
 });
 router.get("/commercial/quotes/:id",requireAuth,async(req:AuthedRequest,res)=>{
+  res.set("Cache-Control", "no-store");
   const quote=await prisma.commercialQuote.findFirst({where:{id:req.params.id,retailerId:req.retailerId}});
   if (!quote) return res.status(404).json({error:"quote_not_found"});
   const quoteLines=(snapshot(quote.snapshot)?.lines ?? []).map((l:any)=>({variantId:l.variantId,qty:Number(l.cases||0)})).filter((l:any)=>l.variantId && l.qty>0);
@@ -99,6 +100,7 @@ router.post("/rep/commercial/scheme-preview",requireRep,async(req:RepRequest,res
   res.json({schemePreview:await previewDynamicSchemesForBasket(prisma,body.retailerId,body.items)});
 });
 router.get("/rep/commercial/quotes/:id",requireRep,async(req:RepRequest,res)=>{
+  res.set("Cache-Control", "no-store");
   const quote=await prisma.commercialQuote.findUnique({where:{id:req.params.id}});
   if (!quote || !await assignedRetailer(req.repId!,quote.retailerId)) return res.status(404).json({error:"quote_not_found"});
   const quoteLines=(snapshot(quote.snapshot)?.lines ?? []).map((l:any)=>({variantId:l.variantId,qty:Number(l.cases||0)})).filter((l:any)=>l.variantId && l.qty>0);

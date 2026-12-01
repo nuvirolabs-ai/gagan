@@ -674,7 +674,7 @@ describe("task activity photo evidence", () => {
     const storedEvidence = await prisma.fieldTaskEvidence.findUniqueOrThrow({ where: { id: upload.body.evidence.id } });
     expect(await getObjectStorage().read(storedEvidence.objectKey)).toEqual(photoBytes);
 
-    const withoutLocation = await request(app)
+    const uploadWithoutLocation = () => request(app)
       .post(`/rep/field/tasks/${task.id}/evidence`)
       .set("Authorization", `Bearer ${tokenA}`)
       .send({
@@ -682,7 +682,9 @@ describe("task activity photo evidence", () => {
         bodyBase64: Buffer.alloc(128 * 1024, 7).toString("base64"),
       })
       .expect(201);
+    const [withoutLocation, retry] = await Promise.all([uploadWithoutLocation(), uploadWithoutLocation()]);
     expect(withoutLocation.body.evidence.sizeBytes).toBe(128 * 1024);
+    expect(retry.body.evidence.id).toBe(withoutLocation.body.evidence.id);
     expect(await prisma.fieldTask.findUniqueOrThrow({ where: { id: task.id } })).toMatchObject({ status: "open" });
 
     await request(app)

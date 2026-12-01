@@ -69,8 +69,7 @@ export default function CartScreen({ navigation }: any) {
     if(lines.length) api.commercialQuote(parsedBasket).then(r=>{
       if(!active) return;
       applyQuote(r.quote);
-      if(r?.schemePreview!==undefined) setSchemePreview(r.schemePreview);
-      else if(typeof api.schemePreview==="function") api.schemePreview(parsedBasket).then(sp=>{if(active)setSchemePreview(sp?.schemePreview??null);}).catch(()=>{});
+      setSchemePreview(r.quote?.acceptedAt ? null : r.schemePreview ?? null);
     }).catch((error: unknown) => {
       if (!active) return;
       if (error instanceof ApiError) {
@@ -107,6 +106,7 @@ export default function CartScreen({ navigation }: any) {
       const classification=classifyQuoteRefresh(r.quote);
       if(classification.kind==="accepted"){
         applyQuote(r.quote);
+        setSchemePreview(null);
         if(!silent) Alert.alert("Order already placed","Open order history before starting another checkout.");
         return "accepted";
       }
@@ -114,14 +114,16 @@ export default function CartScreen({ navigation }: any) {
         quoteRef.current=null;
         setQuote(null);
         setQuoteReady(false);
+        setSchemePreview(null);
         setQuoteAttempt(a=>a+1);
         if(!silent) Alert.alert("Quote expired","We’re refreshing the order total.");
         return "expired";
       }
       applyQuote(r.quote);
-      if (r?.schemePreview !== undefined) setSchemePreview(r.schemePreview);
+      setSchemePreview(r.schemePreview ?? null);
       return "updated";
     }catch{
+      if(quoteRef.current?.id===currentQuote.id) setSchemePreview(null);
       if(!silent) Alert.alert("Could not refresh quote","Your existing quote and cart are preserved. Retry when connected.");
       return "failed";
     }finally{
@@ -129,6 +131,28 @@ export default function CartScreen({ navigation }: any) {
       setRefreshingQuote(false);
     }
   },[applyQuote]);
+  useFocusEffect(useCallback(() => {
+    if (!quoteReady || quote?.acceptedAt || !lines.length) return;
+    let active = true;
+    let checking = false;
+    const interval = setInterval(async () => {
+      if (checking || AppState.currentState !== "active") return;
+      if (quoteRef.current) {
+        await refreshQuote({ silent: true });
+        return;
+      }
+      checking = true;
+      try {
+        const response = await api.schemePreview(JSON.parse(basket));
+        if (active && !quoteRef.current?.acceptedAt) setSchemePreview(response.schemePreview ?? null);
+      } catch {
+        if (active) setSchemePreview(null);
+      } finally {
+        checking = false;
+      }
+    }, 30_000);
+    return () => { active = false; clearInterval(interval); };
+  }, [basket, lines.length, quote?.acceptedAt, quoteReady, refreshQuote]));
   const checkoutKey = useRef<string | null>(null);
   const submitting = useRef(false);
   const [credit, setCredit] = useState<any>(null);

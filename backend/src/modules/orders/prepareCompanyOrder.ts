@@ -122,7 +122,7 @@ export async function prepareCompanyOrder(
   const rewards = order.items.filter(item => promotionLine(item.commercialSnapshot));
   if (quantityChanged) {
     const prices = new Map(paid.map(item => [item.variantId, Number(item.unitPrice)]));
-    const schemes = await evaluateDynamicSchemesForOrder(tx, items, currentVariants, prices, order.retailer.tierId, previousCity);
+    const schemes = await evaluateDynamicSchemesForOrder(tx, items, currentVariants, prices, order.retailer.tierId, previousCity, true);
     const freeItems = schemes.freeItems.map(item => promotionOrderItem(item, routing));
     await tx.orderItem.deleteMany({ where: { id: { in: rewards.map(item => item.id) } } });
     for (const item of freeItems) await tx.orderItem.create({ data: { ...item, orderId: id } });

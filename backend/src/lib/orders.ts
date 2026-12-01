@@ -303,7 +303,8 @@ export async function createOrderForRetailer(
       variants,
       effectivePricePerCase,
       retailer.tierId || undefined,
-      retailer.deliveryCity || undefined
+      retailer.deliveryCity || undefined,
+      true,
     );
     for (const freeItem of dynamicSchemeResult.freeItems) {
       try {

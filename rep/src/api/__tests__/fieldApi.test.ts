@@ -26,7 +26,7 @@ describe("field day API", () => {
     await client.taskEvidence("task-1");
     expect(request.mock.calls[0]).toEqual([
       "/rep/field/tasks/task-1/evidence",
-      { method: "POST", body: JSON.stringify({
+      { method: "POST", timeoutMs: 60_000, body: JSON.stringify({
         contentType: "image/jpeg",
         bodyBase64: "cGhvdG8=",
         latitude: 18.52,

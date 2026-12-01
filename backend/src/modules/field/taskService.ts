@@ -1,7 +1,7 @@
 import type { PrismaClient } from "@prisma/client";
 import { prisma as defaultPrisma } from "../../lib/prisma";
 import { getObjectStorage } from "../../platform/storage/storageRuntime";
-import { ObjectStorageError, type ObjectStorage } from "../../platform/storage/objectStorage";
+import { ObjectStorageError, validatePutInput, type ObjectStorage } from "../../platform/storage/objectStorage";
 import { FieldServiceError } from "./attendanceService";
 import { isWithinScope } from "./fieldDomain";
 
@@ -91,36 +91,55 @@ export class TaskService {
     }
 
     const body = decodeTaskPhoto(input.bodyBase64);
+    const upload = {
+      purpose: "task_activity_photo" as const,
+      contentType: input.contentType,
+      body,
+      checksum: input.checksum,
+    };
     let stored;
+    let checksum: string;
     try {
-      stored = await this.storage().put({
-        purpose: "task_activity_photo",
-        contentType: input.contentType,
-        body,
-        checksum: input.checksum,
+      checksum = validatePutInput(upload);
+      const existing = await this.prisma.fieldTaskEvidence.findFirst({
+        where: { taskId: task.id, salespersonId: input.salespersonId, checksum },
       });
+      if (existing) return this.presentEvidence(existing);
+      stored = await this.storage().put(upload);
     } catch (error) {
       if (error instanceof ObjectStorageError) throw new FieldServiceError(error.code, 422);
+      console.warn("[task-evidence] upload failed", { type: error instanceof Error ? error.name : "UnknownError" });
       throw new FieldServiceError("task_evidence_storage_failed", 503);
     }
 
+    let evidence;
     try {
-      const evidence = await this.prisma.fieldTaskEvidence.create({
-        data: {
-          taskId: task.id,
-          retailerId: task.retailerId,
-          salespersonId: input.salespersonId,
-          ...stored,
-          latitude: input.location?.latitude,
-          longitude: input.location?.longitude,
-          accuracyMeters: input.location?.accuracyMeters,
-        },
+      evidence = await this.prisma.$transaction(async (tx: Db) => {
+        await tx.$queryRaw`SELECT id FROM "FieldTask" WHERE id = ${task.id} FOR UPDATE`;
+        const existing = await tx.fieldTaskEvidence.findFirst({
+          where: { taskId: task.id, salespersonId: input.salespersonId, checksum },
+        });
+        if (existing) return existing;
+        return tx.fieldTaskEvidence.create({
+          data: {
+            taskId: task.id,
+            retailerId: task.retailerId,
+            salespersonId: input.salespersonId,
+            ...stored,
+            latitude: input.location?.latitude,
+            longitude: input.location?.longitude,
+            accuracyMeters: input.location?.accuracyMeters,
+          },
+        });
       });
-      return this.presentEvidence(evidence);
     } catch (error) {
       await this.storage().delete(stored.objectKey).catch(() => undefined);
       throw error;
     }
+    if (evidence.objectKey !== stored.objectKey) {
+      await this.storage().delete(stored.objectKey).catch(() => undefined);
+    }
+    return this.presentEvidence(evidence);
   }
 
   async evidenceForSalesperson(input: { taskId: string; salespersonId: string }) {

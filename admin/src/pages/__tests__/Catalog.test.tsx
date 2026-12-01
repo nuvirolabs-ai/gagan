@@ -463,6 +463,32 @@ describe("Catalog commercial rate display", () => {
     })));
   });
 
+  it("preserves non-unit routingBagEquivalent (0.667) when quick-editing an OTHER rice SKU", async () => {
+    mocks.quickEditVariant.mockResolvedValue({ ok: true });
+    mocks.products.mockResolvedValueOnce({ tiers: [{ id: "gold", name: "Gold" }], products: [{
+      id: "prod-rice", name: "Gagan Basmati Rice Classic", category: "RICE", catalogStatus: "active",
+      variants: [{
+        id: "var-rice-5", catalogStatus: "active",
+        unitSize: "5 kg", unit: "kg", unitsPerCase: 4, unitWeightKg: 5,
+        purchaseRate: 9000, listRate: 9950, listRateBasis: "quintal", gstPercent: 5,
+        routingClass: "OTHER", routingBagEquivalent: 0.667,
+        prices: [{ tierId: "gold", tierName: "Gold", price: 9950, rateBasis: "quintal" }],
+      }],
+    }] });
+
+    render(<Catalog />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByLabelText("Selling price"), { target: { value: "10050" } });
+    mocks.products.mockResolvedValueOnce({ tiers: [{ id: "gold", name: "Gold" }], products: [] });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(mocks.quickEditVariant).toHaveBeenCalledWith("var-rice-5", expect.objectContaining({
+      routingClass: "OTHER",
+      routingBagEquivalent: 0.667,
+      price: 10050,
+    })));
+  });
+
   it("does not surface archived rows when loading drafts", async () => {
     mocks.products.mockResolvedValue({ tiers: [], products: [{ id: "old", name: "Archived", catalogStatus: "archived", variants: [{ id: "old-v", unitSize: "1 kg", unitsPerCase: 1, unitWeightKg: 1, prices: [] }] }] });
     render(<Catalog />);

@@ -129,4 +129,38 @@ describe("Jain/Padam sales-order routing policy", () => {
     const b = resolveSalesOrderAllocation({ destinationCity: "Bhopal", lines: [line("a", "OTHER", 2), line("b", "OTHER", 3)] });
     expect(a).toEqual(b);
   });
+
+  it("supports fixed-entity SKUs alongside dynamically routed SKUs without throwing ROUTING_CLASS_REQUIRED", () => {
+    const fixedLine = {
+      variantId: "gagan-toor",
+      quantity: 2,
+      routingClass: null,
+      fixedEntity: "jain_traders" as const,
+      routingBagEquivalent: null,
+      caseWeightKg: "30",
+    };
+    const plan = resolveSalesOrderAllocation({
+      destinationCity: "Bhopal",
+      lines: [fixedLine, line("rice-1", "OTHER", 2), line("rice-2", "OTHER", 3)],
+    });
+    expect(plan.eligibleContributionBags).toBe("5.000");
+    expect(entitiesById(plan)).toEqual({
+      "gagan-toor": "jain_traders",
+      "rice-1": "padam_international",
+      "rice-2": "padam_international",
+    });
+    expect(plan.lines.find((entry) => entry.variantId === "gagan-toor")).toMatchObject({
+      routingClass: "FIXED_ENTITY",
+      contributionBags: null,
+      contributionBasis: "NOT_APPLICABLE",
+      reason: "FIXED_SELLING_ENTITY",
+    });
+  });
+
+  it("still rejects completely unconfigured SKUs (no routingClass and no fixedEntity)", () => {
+    expect(() => resolveSalesOrderAllocation({
+      destinationCity: "Bhopal",
+      lines: [{ variantId: "unconfigured", quantity: 1, routingClass: null, fixedEntity: null, routingBagEquivalent: null, caseWeightKg: "30" }],
+    })).toThrow("ROUTING_CLASS_REQUIRED");
+  });
 });

@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 
 export type RoutingClass = "LAXMI_TOOR" | "INSTANT_MIX" | "OTHER";
+export type RoutingLineClass = RoutingClass | "FIXED_ENTITY";
 export type RoutingEntity = "jain_traders" | "padam_international";
 
 export const LAXMI_LPP_PRODUCT_KEY = "real-catalogue:product:c6b7706f00f9c8bf7346168c19b37fd0b778ac5c85e8deb007e11a07f76a3f27";
@@ -30,6 +31,7 @@ export interface SalesOrderRoutingInputLine {
   variantId: string;
   quantity: number;
   routingClass: string | null;
+  fixedEntity?: RoutingEntity | null;
   routingBagEquivalent: string | Prisma.Decimal | null;
   caseWeightKg: string | Prisma.Decimal;
 }
@@ -37,7 +39,7 @@ export interface SalesOrderRoutingInputLine {
 export interface SalesOrderRoutingLine {
   variantId: string;
   entity: RoutingEntity;
-  routingClass: RoutingClass;
+  routingClass: RoutingLineClass;
   contributionBags: string | null;
   contributionBasis: "NOT_APPLICABLE" | "EXPLICIT_ROUTING_BAG_EQUIVALENT" | "INSTANT_MIX_KG_DIV_5";
   orderedKg: string | null;
@@ -87,13 +89,23 @@ function routingClass(value: string | null): RoutingClass {
   return value;
 }
 
+function classifyInputLine(line: SalesOrderRoutingInputLine): { routingClass: RoutingLineClass; fixedEntity: RoutingEntity | null } {
+  if (!line.routingClass) {
+    if (line.fixedEntity === "jain_traders" || line.fixedEntity === "padam_international") {
+      return { routingClass: "FIXED_ENTITY", fixedEntity: line.fixedEntity };
+    }
+    throw new RoutingPolicyError("ROUTING_CLASS_REQUIRED", { variantId: line.variantId });
+  }
+  return { routingClass: routingClass(line.routingClass), fixedEntity: null };
+}
+
 type RoutingContribution = {
   bags: Prisma.Decimal | null;
   orderedKg: Prisma.Decimal | null;
   basis: SalesOrderRoutingLine["contributionBasis"];
 };
 
-function contributionForLine(line: SalesOrderRoutingInputLine, klass: RoutingClass): RoutingContribution {
+function contributionForLine(line: SalesOrderRoutingInputLine, klass: RoutingLineClass): RoutingContribution {
   if (!Number.isSafeInteger(line.quantity) || line.quantity <= 0) {
     throw new RoutingPolicyError("ROUTING_DATA_NOT_READY", {
       variantId: line.variantId,
@@ -101,7 +113,7 @@ function contributionForLine(line: SalesOrderRoutingInputLine, klass: RoutingCla
     });
   }
 
-  if (klass === "LAXMI_TOOR") {
+  if (klass === "LAXMI_TOOR" || klass === "FIXED_ENTITY") {
     return { bags: null, orderedKg: null, basis: "NOT_APPLICABLE" };
   }
 
@@ -164,7 +176,7 @@ export function resolveSalesOrderAllocation(input: {
   if (!input.lines.length) throw new RoutingPolicyError("ROUTING_DATA_NOT_READY", { reason: "empty_order" });
   const destination = normalizeCity(input.destinationCity);
   const classified = input.lines
-    .map((line) => ({ ...line, routingClass: routingClass(line.routingClass) }))
+    .map((line) => ({ ...line, ...classifyInputLine(line) }))
     .sort((a, b) => a.variantId.localeCompare(b.variantId));
 
   // The fixed Instant Mix rule is a product-master contract, not something
@@ -183,7 +195,7 @@ export function resolveSalesOrderAllocation(input: {
   let eligibleContribution = new Prisma.Decimal(0);
   const contributionByVariant = new Map<string, RoutingContribution>();
   for (const line of classified) {
-    if (destination.destination === "INDORE_CITY") {
+    if (destination.destination === "INDORE_CITY" && line.routingClass !== "FIXED_ENTITY") {
       contributionByVariant.set(line.variantId, { bags: null, orderedKg: null, basis: "NOT_APPLICABLE" });
       continue;
     }
@@ -198,7 +210,10 @@ export function resolveSalesOrderAllocation(input: {
     let entity: RoutingEntity;
     let reason: string;
     const contribution = contributionByVariant.get(line.variantId) ?? { bags: null, orderedKg: null, basis: "NOT_APPLICABLE" as const };
-    if (destination.destination === "INDORE_CITY") {
+    if (line.routingClass === "FIXED_ENTITY" && line.fixedEntity) {
+      entity = line.fixedEntity;
+      reason = "FIXED_SELLING_ENTITY";
+    } else if (destination.destination === "INDORE_CITY") {
       entity = "jain_traders";
       reason = "INDORE_CITY_OVERRIDE";
     } else if (line.routingClass === "LAXMI_TOOR") {

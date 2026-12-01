@@ -198,14 +198,25 @@ export default function RepReviewOrderScreen({ route, navigation }: any) {
       replaceExpiredIntentQuote.current = false;
     } catch (err) {
       if (basketRef.current === requestedBasket) {
-        if (err instanceof ApiError && err.body?.error === "ROUTING_DESTINATION_REQUIRED") {
-          const field = err.body.details?.field;
-          const missing = field === "deliveryCity" ? "verified delivery city"
-            : field === "deliveryAddress" ? "delivery address" : "delivery details";
-          setQuoteError(`Ask an admin to update the retailer’s ${missing}. Then tap Retry pricing here.`);
+        if (err instanceof ApiError) {
+          const code = err.body?.error;
+          const productName = typeof err.body?.details?.productName === "string" ? err.body.details.productName : undefined;
+          if (code === "ROUTING_DESTINATION_REQUIRED") {
+            const field = err.body?.details?.field;
+            const missing = field === "deliveryCity" ? "verified delivery city"
+              : field === "deliveryAddress" ? "delivery address" : "delivery details";
+            setQuoteError(`Ask an admin to update the retailer’s ${missing}. Then tap Retry pricing here.`);
+          } else if (code === "ROUTING_CLASS_REQUIRED" || code === "ROUTING_CLASS_INVALID" || code === "ROUTING_DATA_NOT_READY" || code === "sku_commercial_configuration_required") {
+            setQuoteError(`${productName ? `${productName}: ` : ""}Product billing/routing configuration is incomplete (${code}). Ask an admin to update it in Catalog.`);
+          } else if (code === "sku_price_required") {
+            setQuoteError(`${productName ? `${productName}: ` : ""}No tier price configured for this retailer (${code}).`);
+          } else if (code === "catalog_item_not_orderable") {
+            setQuoteError("One or more items in this basket are inactive or unavailable in the catalog.");
+          } else {
+            setQuoteError(code ? `Pricing error (${code}). Try pricing again.` : "Unable to price this basket. Try pricing again.");
+          }
         } else {
-          const errorDetail = err instanceof ApiError ? err.body?.error : undefined;
-          setQuoteError(errorDetail ? `Pricing error (${errorDetail}). Try pricing again.` : "Unable to price this basket. Retry when connected.");
+          setQuoteError("Unable to price this basket. Retry when connected.");
         }
       }
     }

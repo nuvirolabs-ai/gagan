@@ -10,6 +10,7 @@ interface RowEditState {
   unitsPerCase: string;
   gstPercent: string;
   routingClass: string;
+  routingBagEquivalent: string;
   price: string;
   discount: string;
   discountType: "flat" | "percent";
@@ -575,7 +576,8 @@ export default function Catalog() {
       unit,
       unitsPerCase,
       gstPercent: v.gstPercent != null ? String(v.gstPercent) : "5",
-      routingClass: v.sellingEntity || v.routingClass || "LAXMI_TOOR",
+      routingClass: v.routingClass || v.sellingEntity || "LAXMI_TOOR",
+      routingBagEquivalent: v.routingBagEquivalent != null ? String(v.routingBagEquivalent) : (v.routingClass === "OTHER" ? "1" : ""),
       price: currentPrice !== "" ? String(currentPrice) : "",
       discount: v.discount != null && v.discount > 0 ? String(v.discount) : "",
       discountType: v.discountType === "percent" ? "percent" : "flat",
@@ -711,6 +713,7 @@ export default function Catalog() {
     setError(null);
     try {
       const isFixedEntity = rowEdit.routingClass === "padam_international" || rowEdit.routingClass === "jain_traders";
+      const parsedBagEq = Number(rowEdit.routingBagEquivalent);
       await api.quickEditVariant(variantId, {
         price: priceVal,
         discount: Number(rowEdit.discount) || 0,
@@ -723,6 +726,9 @@ export default function Catalog() {
         gstPercent: Number(rowEdit.gstPercent),
         routingClass: isFixedEntity ? null : rowEdit.routingClass,
         sellingEntity: isFixedEntity ? rowEdit.routingClass : null,
+        ...(!isFixedEntity && rowEdit.routingClass === "OTHER" && Number.isFinite(parsedBagEq) && parsedBagEq > 0
+          ? { routingBagEquivalent: parsedBagEq }
+          : {}),
       });
       setRowEdit(null);
       setNotice("Product SKU, price, GST and billing rule updated");

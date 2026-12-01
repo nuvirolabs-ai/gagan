@@ -73,11 +73,23 @@ export default function CartScreen({ navigation }: any) {
       else if(typeof api.schemePreview==="function") api.schemePreview(parsedBasket).then(sp=>{if(active)setSchemePreview(sp?.schemePreview??null);}).catch(()=>{});
     }).catch((error: unknown) => {
       if (!active) return;
-      if (error instanceof ApiError && error.body?.error === "ROUTING_DESTINATION_REQUIRED") {
-        const field = error.body.details?.field;
-        const missing = field === "deliveryCity" ? "verified delivery city"
-          : field === "deliveryAddress" ? "delivery address" : "delivery details";
-        setQuoteError(`Ask your Gagan sales rep to update your ${missing}. Then tap Retry pricing here.`);
+      if (error instanceof ApiError) {
+        const code = error.body?.error;
+        const productName = typeof error.body?.details?.productName === "string" ? error.body.details.productName : undefined;
+        if (code === "ROUTING_DESTINATION_REQUIRED") {
+          const field = error.body?.details?.field;
+          const missing = field === "deliveryCity" ? "verified delivery city"
+            : field === "deliveryAddress" ? "delivery address" : "delivery details";
+          setQuoteError(`Ask your Gagan sales rep to update your ${missing}. Then tap Retry pricing here.`);
+        } else if (code === "ROUTING_CLASS_REQUIRED" || code === "ROUTING_CLASS_INVALID" || code === "ROUTING_DATA_NOT_READY" || code === "sku_commercial_configuration_required") {
+          setQuoteError(`${productName ? `${productName}: ` : ""}Product billing setup needs admin attention (${code}).`);
+        } else if (code === "sku_price_required") {
+          setQuoteError(`${productName ? `${productName}: ` : ""}No price configured for your account tier.`);
+        } else if (code === "catalog_item_not_orderable") {
+          setQuoteError("One or more items in your cart are currently unavailable.");
+        } else {
+          setQuoteError(code ? `Pricing error (${code}). Tap Retry pricing.` : "Unable to price this basket. Tap Retry pricing.");
+        }
       } else {
         setQuoteError("Unable to price this basket. Retry when connected.");
       }

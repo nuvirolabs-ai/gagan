@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "../../lib/prisma";
 import { calculateCommercialQuote, CommercialQuoteLine, ManagerFreight } from "../../lib/commercialQuote";
-import { configuredRoutingClass, resolveSalesOrderAllocation, RoutingPolicyError, SalesOrderRoutingPlan, type RoutingProduct } from "./routing";
+import { configuredRoutingClass, resolveSalesOrderAllocation, RoutingEntity, RoutingPolicyError, SalesOrderRoutingPlan, type RoutingProduct } from "./routing";
 import { attributeInvoiceOutstanding } from "../finance/entityAttribution";
 
 export type CommercialSnapshot = ReturnType<typeof calculateCommercialQuote> & {
@@ -41,7 +41,7 @@ export function normalizedLines(items: {variantId: string; qty: number}[]) {
 export function commercialRouting(
   retailer: { deliveryCity: string | null; shopAddress: string; addressLine2: string | null; pincode: string | null },
   items: { variantId: string; qty: number }[],
-  variants: { id: string; routingClass: string | null; routingBagEquivalent: Prisma.Decimal | null; unitWeightKg: Prisma.Decimal; unitsPerCase: number; product?: RoutingProduct }[],
+  variants: { id: string; routingClass: string | null; sellingEntity?: string | null; routingBagEquivalent: Prisma.Decimal | null; unitWeightKg: Prisma.Decimal; unitsPerCase: number; product?: RoutingProduct }[],
 ) {
   if (variants.every(variant => configuredRoutingClass(variant) === null)) return undefined;
 
@@ -52,11 +52,20 @@ export function commercialRouting(
       lines: items.map(item => {
         const variant = byId.get(item.variantId)!;
         const routingClass = configuredRoutingClass(variant);
+        const fixedEntity: RoutingEntity | null =
+          !routingClass && (variant.sellingEntity === "jain_traders" || variant.sellingEntity === "padam_international")
+            ? variant.sellingEntity
+            : null;
         return {
           variantId: variant.id,
           quantity: item.qty,
           routingClass,
-          routingBagEquivalent: routingClass === "LAXMI_TOOR" ? null : variant.routingBagEquivalent,
+          fixedEntity,
+          // Fixed-policy routing classes (Laxmi Toor, Instant Mix, or fixed company)
+          // never use a per-SKU bag equivalent, so stale DB values must not block quotes.
+          routingBagEquivalent: (!routingClass || routingClass === "LAXMI_TOOR" || routingClass === "INSTANT_MIX")
+            ? null
+            : variant.routingBagEquivalent,
           caseWeightKg: variant.unitWeightKg.mul(variant.unitsPerCase),
         };
       }),
@@ -68,7 +77,14 @@ export function commercialRouting(
     if (!deliveryAddress) throw new CommercialError("ROUTING_DESTINATION_REQUIRED", 422, { field: "deliveryAddress" });
     return { ...plan, deliveryAddress };
   } catch (error) {
-    if (error instanceof RoutingPolicyError) throw new CommercialError(error.code, 422, error.details);
+    if (error instanceof RoutingPolicyError) {
+      const variantId = typeof error.details?.variantId === "string" ? error.details.variantId : undefined;
+      const productName = variantId ? byId.get(variantId)?.product?.name : undefined;
+      const details = error.details || productName
+        ? { ...(error.details ?? {}), ...(productName ? { productName } : {}) }
+        : undefined;
+      throw new CommercialError(error.code, 422, details);
+    }
     throw error;
   }
 }
@@ -101,10 +117,10 @@ export async function quoteFor(retailerId: string, input: {variantId:string;qty:
     const lines: CommercialQuoteLine[] = items.map(item=>{
       const v = variants.find(v=>v.id===item.variantId)!;
       const selectedEntity = routedEntity.get(v.id) ?? v.sellingEntity;
-      if (!selectedEntity) throw new CommercialError("sku_commercial_configuration_required");
+      if (!selectedEntity) throw new CommercialError("sku_commercial_configuration_required", 409, { variantId: v.id, productName: v.product.name });
       const override = overrides.find(p=>p.variantId===v.id);
       const price = override ?? prices.find(p=>p.variantId===v.id);
-      if (!price) throw new CommercialError("sku_price_required");
+      if (!price) throw new CommercialError("sku_price_required", 409, { variantId: v.id, productName: v.product.name });
       const baseRate = Number(price.price);
       const rateBasis = (price.rateBasis ?? v.listRateBasis ?? "case") as "case" | "quintal";
       const draft = draftsMap.get(v.id);

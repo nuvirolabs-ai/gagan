@@ -348,7 +348,11 @@ router.put("/variants/:id/quick-edit", async (req: AdminRequest, res) => {
     updateData.routingClass = routingClass;
     updateData.sellingEntity = null;
     if (routingClass === "OTHER") {
-      updateData.routingBagEquivalent = parsed.data.routingBagEquivalent ?? 1;
+      // Preserve an existing approved bag equivalent (e.g. 0.667 or 1.333)
+      // when quick-editing price or GST unless a new value is explicitly passed.
+      const existingBagEq = existing.routingBagEquivalent != null ? Number(existing.routingBagEquivalent) : null;
+      updateData.routingBagEquivalent = parsed.data.routingBagEquivalent
+        ?? (existingBagEq != null && Number.isFinite(existingBagEq) && existingBagEq > 0 ? existingBagEq : 1);
     } else {
       updateData.routingBagEquivalent = null;
     }

@@ -20,13 +20,14 @@ export const IMPORT_DEFINITIONS: Record<ImportType, {
 }> = {
   retailers: {
     label: "Retailers",
-    description: "Retailer master data and commercial settings.",
+    description: "Retailer master data and commercial settings. New retailers need delivery_city verified from the shop address.",
     required: ["name", "phone", "shop_address", "tier"],
-    optional: ["credit_limit", "salesperson_employee_ref", "sap_customer_id"],
+    optional: ["delivery_city", "credit_limit", "salesperson_employee_ref", "sap_customer_id"],
     example: {
       name: "Import QA Kirana",
       phone: "9899999901",
       shop_address: "18 Market Road, Indore",
+      delivery_city: "Indore",
       tier: "Gold",
       credit_limit: "50000",
       salesperson_employee_ref: "SALES-001",
@@ -37,7 +38,7 @@ export const IMPORT_DEFINITIONS: Record<ImportType, {
     label: "Products / SKUs",
     description: "Product master rows. A row with brand is one complete sellable SKU. A row without brand remains a legacy draft.",
     required: ["product_name", "category", "unit_size", "unit", "units_per_case", "unit_weight_kg"],
-    optional: ["product_id", "variant_id", "description", "image_url", "sap_material_id", "brand", "product_group", "pack_size", "outer_pack", "purchase_rate", "purchase_rate_basis", "list_rate", "selling_rate_basis", "gst_percent", "opening_stock", "warehouse_code", "billing_rule", "active"],
+    optional: ["product_id", "variant_id", "description", "image_url", "sap_material_id", "brand", "product_group", "pack_size", "outer_pack", "purchase_rate", "purchase_rate_basis", "list_rate", "selling_rate_basis", "gst_percent", "opening_stock", "warehouse_code", "billing_rule", "routing_bag_equivalent", "active"],
     example: {
       product_name: "Gagan Toor Dal",
       category: "Daal",

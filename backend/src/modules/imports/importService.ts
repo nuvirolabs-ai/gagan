@@ -133,6 +133,10 @@ export async function validateRows(db: Db, type: ImportType, rawRows: RawImportR
         const matches = phone ? ctx.retailers.filter((item) => canonicalPhoneOrNull(item.phone) === phone) : [];
         if (matches.length > 1) row.errors.push("Multiple retailer records share this phone after normalization.");
         const existing = matches.length === 1 ? matches[0] : null;
+        const deliveryCity = text(values, "delivery_city");
+        if ((!existing || deliveryCity) && (deliveryCity.length < 2 || deliveryCity.length > 120)) {
+          row.errors.push("delivery_city must be the verified city of the shop address.");
+        }
         row.action = existing ? "update" : "create";
         if (existing) row.match = { id: existing.id, label: existing.name };
         row.resolved = { phone, tierId: tier?.id, salesRepId: salesperson?.salesRepId ?? null, existingId: existing?.id ?? null };
@@ -146,6 +150,11 @@ export async function validateRows(db: Db, type: ImportType, rawRows: RawImportR
           if (text(values, "selling_rate_basis") && !basis(text(values, "selling_rate_basis"))) row.errors.push("selling_rate_basis must be case or quintal.");
           if (text(values, "outer_pack") && !["bag", "box"].includes(lower(text(values, "outer_pack")))) row.errors.push("outer_pack must be Bag or Box.");
           if (text(values, "billing_rule") && !["LAXMI_TOOR", "INSTANT_MIX", "OTHER"].includes(text(values, "billing_rule"))) row.errors.push("billing_rule must be an approved routing class.");
+          const bagEquivalent = numberValue(values, "routing_bag_equivalent");
+          if (text(values, "billing_rule") === "OTHER" && lower(text(values, "outer_pack")) === "box" &&
+              (bagEquivalent === null || bagEquivalent <= 0)) {
+            row.errors.push("routing_bag_equivalent is required for other products sold in boxes.");
+          }
           const listRate = numberValue(values, "list_rate");
           const tiers = ctx.tiers.map((tier) => {
             const column = `${tier.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_")}_price`;
@@ -390,8 +399,14 @@ async function applyRow(db: Db, type: ImportType, row: PreparedRow, mode: Import
       if (existing && mode === "create_only") throw new ImportServiceError("already_exists", 409);
       if (!existing && mode === "update_only") throw new ImportServiceError("not_found", 404);
       const data = { name: text(v, "name"), shopAddress: text(v, "shop_address"), tierId: String(resolved.tierId), creditLimit: numberValue(v, "credit_limit") ?? 0, ...(resolved.salesRepId ? { salesRepId: String(resolved.salesRepId) } : {}), ...(text(v, "sap_customer_id") ? { sapCustomerId: text(v, "sap_customer_id") } : {}) };
-      if (existing) return { row: await tx.retailer.update({ where: { id: existing.id }, data }), action: "updated" as const };
-      const created = await tx.retailer.create({ data: { ...data, phone } });
+      const deliveryCity = text(v, "delivery_city");
+      if ((!existing || deliveryCity) && (deliveryCity.length < 2 || deliveryCity.length > 120)) {
+        throw new ImportServiceError("retailer_delivery_city_required", 409);
+      }
+      if (existing) return { row: await tx.retailer.update({
+        where: { id: existing.id }, data: { ...data, ...(deliveryCity ? { deliveryCity } : {}) },
+      }), action: "updated" as const };
+      const created = await tx.retailer.create({ data: { ...data, phone, deliveryCity } });
       await tx.retailerLocation.create({ data: { retailerId: created.id, status: "NOT_SET", source: "MIGRATION", locationVersion: 0 } });
       await tx.creditProfile.create({ data: { retailerId: created.id, rating: "N", accountCreatedAt: created.createdAt, nextReviewAt: nextQuarterlyCheckpoint(created.createdAt) } });
       await recordCommercialStatusEvent(tx, {

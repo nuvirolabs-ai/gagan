@@ -21,7 +21,7 @@ it("updates a legacy-phone retailer without creating a second canonical identity
     data: { name: `UAT legacy ${suffix}`, phone, shopAddress: "UAT Road", tierId: tier.id },
   });
   retailerId = retailer.id;
-  const csv = `name,phone,shop_address,tier\nUAT updated ${suffix},${phone},UAT Road,${tier.name}\n`;
+  const csv = `name,phone,shop_address,delivery_city,tier\nUAT updated ${suffix},${phone},UAT Road,Indore,${tier.name}\n`;
   const preview = await previewImport(prisma, {
     type: "retailers", fileName: "uat-legacy-phone.csv", buffer: Buffer.from(csv), mode: "update_only", actorStaffId: actor,
   });
@@ -32,6 +32,6 @@ it("updates a legacy-phone retailer without creating a second canonical identity
   const applied = await applyImport(prisma, preview.job.id, actor, true);
   expect(applied.job.status).toBe("completed");
   expect(await prisma.retailer.findUniqueOrThrow({ where: { id: retailer.id } }))
-    .toMatchObject({ name: `UAT updated ${suffix}`, phone });
+    .toMatchObject({ name: `UAT updated ${suffix}`, phone, deliveryCity: "Indore" });
   expect(await prisma.retailer.count({ where: { phone: { in: [phone, `+91${phone}`] } } })).toBe(1);
 });

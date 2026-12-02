@@ -18,6 +18,18 @@ const row = {
 };
 
 describe("retailer import phone identity", () => {
+  it("requires a verified delivery city when importing a new retailer", async () => {
+    const [missing] = await validateRows(dbWithRetailers([]), "retailers", [row], "create_only");
+    expect(missing.action).toBe("blocked");
+    expect(missing.errors).toContain("delivery_city must be the verified city of the shop address.");
+
+    const [ready] = await validateRows(dbWithRetailers([]), "retailers", [
+      { ...row, values: { ...row.values, delivery_city: "Pune" } },
+    ], "create_only");
+    expect(ready.action).toBe("create");
+    expect(ready.errors).toEqual([]);
+  });
+
   it("matches a legacy ten-digit retailer in update-only mode", async () => {
     const [result] = await validateRows(dbWithRetailers([{ id: "existing", name: "Mahesh Store", phone: "9999999999" }]), "retailers", [row], "update_only");
     expect(result.action).toBe("update");

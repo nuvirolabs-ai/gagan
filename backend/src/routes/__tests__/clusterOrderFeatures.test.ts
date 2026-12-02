@@ -18,7 +18,7 @@ describe("Cluster Testing Order Features", () => {
       deliveryCity: "Indore", phone: retailerId, tierId: tier.id, status: "active",
     } });
     const riceProduct = await prisma.product.create({ data: { name: riceCategory, category: riceCategory } });
-    const dalProduct = await prisma.product.create({ data: { name: "Cluster test dal", category: "Daal" } });
+    const dalProduct = await prisma.product.create({ data: { name: `Cluster test dal ${retailerId}`, category: "Daal" } });
     for (const [id, productId, weight] of [[rice30, riceProduct.id, 30], [rice5, riceProduct.id, 5], [dal, dalProduct.id, 1]] as const) {
       await prisma.variant.create({ data: {
         id, productId, unit: "kg", unitSize: `${weight} kg`, unitWeightKg: weight,

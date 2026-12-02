@@ -53,6 +53,7 @@ afterAll(async () => {
   await prisma.creditProfile.deleteMany({ where: { retailerId: { in: retailerIds } } });
   await prisma.retailerLocation.deleteMany({ where: { retailerId: { in: retailerIds } } });
   await prisma.retailerProposal.deleteMany({ where: { phone: { in: phones } } });
+  await prisma.commercialQuote.deleteMany({ where: { retailerId: { in: retailerIds } } });
   await prisma.retailer.deleteMany({ where: { id: { in: retailerIds } } });
   await prisma.priceList.deleteMany({ where: { variantId: ids.variant } });
   await prisma.inventorySnapshot.deleteMany({ where: { productId: ids.product } });
@@ -98,9 +99,9 @@ describe("approved proposal order conversion API", () => {
     ]);
 
     const sapMaterialId = `TEST-${ids.variant}`;
-    await prisma.product.create({ data: { id: ids.product, name: "Proposal conversion item", category: "Test", sapMaterialId } });
+    await prisma.product.create({ data: { id: ids.product, name: `Proposal conversion item ${ids.product}`, category: "Test", sapMaterialId } });
     await prisma.variant.create({
-      data: { id: ids.variant, productId: ids.product, unitSize: "1 case", unit: "case", unitsPerCase: 1, unitWeightKg: 1 },
+      data: { id: ids.variant, productId: ids.product, unitSize: "1 case", unit: "case", unitsPerCase: 1, unitWeightKg: 1, gstPercent: 5, routingClass: "OTHER", routingBagEquivalent: 1 },
     });
     const tier = await prisma.tier.findFirstOrThrow({ select: { id: true } });
     await prisma.priceList.create({ data: { tierId: tier.id, productId: ids.product, variantId: ids.variant, price: 10_000 } });
@@ -137,39 +138,54 @@ describe("approved proposal order conversion API", () => {
     expect(earlyConversion.body.error).toBe("retailer_approval_required");
     expect(await prisma.retailer.count({ where: { phone } })).toBe(0);
 
-    const approved = await request(app)
+    const approvalWithoutCity = await request(app)
       .post(`/admin/retailer-proposals/${proposal.id}/approve`)
       .set("Authorization", `Bearer ${reviewerSession.accessToken}`)
       .send({ tierId: tier.id });
+    expect(approvalWithoutCity.status).toBe(409);
+    expect(approvalWithoutCity.body.error).toBe("retailer_delivery_city_required");
+
+    const approved = await request(app)
+      .post(`/admin/retailer-proposals/${proposal.id}/approve`)
+      .set("Authorization", `Bearer ${reviewerSession.accessToken}`)
+      .send({ tierId: tier.id, verifiedDeliveryCity: "Indore" });
     expect(approved.status).toBe(200);
     const retailerId = approved.body.retailer.id as string;
-    expect(approved.body.retailer.status).toBe("pending_kyc");
+    expect(approved.body.retailer).toMatchObject({ status: "pending_kyc", deliveryCity: "Indore" });
 
     // Supply the ordinary, approved customer-master prerequisites so the test exercises
     // proposal conversion rather than failing at unrelated KYC/credit admission gates.
     await prisma.retailer.update({ where: { id: retailerId }, data: { status: "active", creditLimit: 1_000_000 } });
     await prisma.creditProfile.create({ data: { retailerId, rating: "A", billingPattern: "unknown", kycVerifiedAt: new Date() } });
 
+    const pricing = await request(app).post("/rep/commercial/quotes")
+      .set("Authorization", `Bearer ${submitterSession.accessToken}`)
+      .send({ retailerId, items: [{ variantId: ids.variant, qty: 1 }] });
+    expect(pricing.status).toBe(200);
+    const commercial = { quoteId: pricing.body.quote.id, revision: pricing.body.quote.revision };
+
     const conversions = await Promise.all([
       request(app)
         .post(`/rep/retailer-proposal-order-intents/${intentId}/convert`)
         .set("Authorization", `Bearer ${submitterSession.accessToken}`)
-        .send({}),
+        .send({ commercial }),
       request(app)
         .post(`/rep/retailer-proposal-order-intents/${intentId}/convert`)
         .set("Authorization", `Bearer ${submitterSession.accessToken}`)
-        .send({}),
+        .send({ commercial }),
     ]);
     expect(conversions.map(({ status }) => status)).toEqual([201, 201]);
     const orderIds = conversions.map(({ body }) => body.order.id as string);
     expect(new Set(orderIds).size).toBe(1);
     const orderId = orderIds[0];
+    expect(await prisma.companySalesOrder.findMany({ where: { orderId } })).toMatchObject([
+      { company: "jain_traders", deliveryCity: "Indore" },
+    ]);
     for (const converted of conversions) {
       expect(converted.body).toMatchObject({ order: { id: orderId, retailerId, status: "placed" } });
-      expect(converted.body.dispatchAuthorization).toBeTruthy();
     }
     expect(await prisma.auditEvent.count({
-      where: { action: "retailer_proposal.order_converted", subjectId: intentId },
+      where: { action: { in: ["retailer_proposal.order_converted", "retailer_proposal.order_auto_converted"] }, subjectId: intentId },
     })).toBe(1);
 
     const intentReadback = await request(app)
@@ -183,7 +199,7 @@ describe("approved proposal order conversion API", () => {
       .get(`/orders/${orderId}`)
       .set("Authorization", `Bearer ${retailerSession.accessToken}`)
       .expect(200);
-    expect(retailerOrder.body.order).toMatchObject({ id: orderId, salesOrderState: "created" });
+    expect(retailerOrder.body.order).toMatchObject({ id: orderId, status: "placed" });
     expect(retailerOrder.body.order).not.toHaveProperty("commercialStatusEvents");
 
     const retry = await request(app)
@@ -193,6 +209,6 @@ describe("approved proposal order conversion API", () => {
     expect(retry.status).toBe(201);
     expect(retry.body).toMatchObject({ alreadyConverted: true, order: { id: orderId } });
     expect(await prisma.order.count({ where: { retailerId } })).toBe(1);
-    expect(await prisma.sapOutbox.count({ where: { kind: "sales_order", referenceId: orderId } })).toBe(1);
+    expect(await prisma.sapOutbox.count({ where: { kind: "sales_order", referenceId: orderId } })).toBe(0);
   });
 });

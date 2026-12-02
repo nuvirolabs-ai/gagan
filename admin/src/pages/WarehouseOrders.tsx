@@ -417,6 +417,7 @@ export default function WarehouseOrders() {
 
   // Pop-up Modal State
   const [modalOrder, setModalOrder] = useState<WarehouseOrder | null>(null);
+  const modalRouting = (modalOrder?.commercialSnapshot?.quote ?? modalOrder?.commercialSnapshot)?.routing;
   const canApproveHere = canApproveWarehouseOrders && modalOrder?.status === "placed" && modalOrder.placedBy === "rep";
   const [modalDetailLoading, setModalDetailLoading] = useState(false);
 
@@ -2943,6 +2944,13 @@ export default function WarehouseOrders() {
                     <span style={{ fontSize: 11, color: "#9ca3af" }}>Refreshing lines…</span>
                   )}
                 </div>
+                {modalRouting?.lines?.some((line: { routingClass?: string }) => line.routingClass === "INSTANT_MIX")
+                  && modalRouting.destination === "OUTSIDE_INDORE" && (
+                    <p className="muted small">
+                      <strong>Billing threshold {modalRouting.eligibleContributionBags} of 5 eligible units.</strong>{" "}
+                      {modalRouting.explanation}
+                    </p>
+                  )}
 
                 <div className="warehouse-modal-items-table">
                   <div className="warehouse-modal-items-header" aria-hidden="true">

@@ -208,7 +208,7 @@ const INTERNAL_STATUS_FILTERS = [
   { key: "ADVANCE_PAYMENT_RECEIVED", label: "✍️ Advance Received" },
 ] as const;
 
-type PendingAction = "approve" | "reject" | "hold" | "release" | "pack" | null;
+type PendingAction = "approve" | "reject" | "hold" | "release" | "pack" | "refreshRouting" | null;
 
 function sapLabel(order: any) {
   const status = order.sapSyncStatus ?? "pending";
@@ -417,6 +417,9 @@ function AdminOrders() {
   useEffect(() => { if (requestedTab && TABS.some((item) => item.key === requestedTab) && requestedTab !== tab) setTab(requestedTab); }, [requestedTab, tab]);
 
   const reviewOrder = orders.find((order) => order.id === reviewId) ?? null;
+  const reviewRouting = (reviewOrder?.commercialSnapshot?.quote ?? reviewOrder?.commercialSnapshot)?.routing;
+  const canRefreshRouting = canEditRouting && reviewOrder?.status === "placed" && reviewRouting?.ruleVersion === "jain-padam-v2"
+    && reviewRouting.lines?.some((line: { contributionBasis?: string }) => line.contributionBasis === "INSTANT_MIX_KG_DIV_5");
   const detailOrder = orders.find((order) => order.id === workspaceOrder?.id) ?? workspaceOrder;
   const selected = orders.find((order) => order.id === selectedId) ?? reviewOrder ?? detailOrder;
   const selectedTab = TABS.find((item) => item.key === tab)?.label ?? "Orders";
@@ -1257,6 +1260,10 @@ function AdminOrders() {
         onOpenDetails={() => openDetails(reviewOrder)}
         actions={<>
           {actionControls(reviewOrder, "review")}
+          {canRefreshRouting && <button type="button" className="button secondary compact" disabled={busyId === reviewOrder.id}
+            onClick={() => void act(reviewOrder.id, "refreshRouting", () => api.editOrder(reviewOrder.id, { routing: {} }), "Billing assignment refreshed")}>
+            {busyId === reviewOrder.id && pendingAction === "refreshRouting" ? "Refreshing billing…" : "Refresh billing assignment"}
+          </button>}
           {canEditRouting && ["placed", "confirmed"].includes(reviewOrder.status)
             && (reviewOrder.commercialSnapshot?.quote ?? reviewOrder.commercialSnapshot)?.routing
             && <OrderApprovalEdit key={reviewOrder.id} order={reviewOrder} busy={busyId === reviewOrder.id} onSave={edit => {

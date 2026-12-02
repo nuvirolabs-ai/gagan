@@ -3,7 +3,7 @@ import { calculateCommercialQuote } from "../../lib/commercialQuote";
 import { asJson, commercialRouting, snapshot } from "../commercial/service";
 import { evaluateDynamicSchemesForOrder } from "../schemes/dynamicSchemeEngine";
 import { isRiceCategoryOrName } from "../schemes/riceScheme";
-import { configuredRoutingClass } from "../commercial/routing";
+import { configuredRoutingClass, instantMixSaleUnit } from "../commercial/routing";
 import {
   CompanySalesOrderError, createCompanySalesOrders, hasStaleLaxmiRouting,
   promotionCompany, promotionLine, promotionOrderItem,
@@ -46,7 +46,12 @@ export async function prepareCompanyOrder(
   }
   const quantityChanged = paid.some(item => quantities.has(item.id) && quantities.get(item.id) !== item.qtyOrdered);
   const staleLaxmi = hasStaleLaxmiRouting(accepted.routing, paid.map(item => item.variant));
-  if (!quantityChanged && !staleLaxmi && order.companySalesOrders.length) {
+  const staleMix = order.status === "placed" && accepted.routing?.destination === "OUTSIDE_INDORE"
+    && Array.isArray(accepted.routing.lines)
+    && accepted.routing.lines.some(line => line.contributionBasis === "INSTANT_MIX_KG_DIV_5"
+      && paid.some(({ variant }) => variant.id === line.variantId
+        && configuredRoutingClass(variant) === "INSTANT_MIX" && instantMixSaleUnit(variant) === "pack"));
+  if (!quantityChanged && !staleLaxmi && !staleMix && order.companySalesOrders.length) {
     if (edit?.remarks !== undefined) await tx.order.update({ where: { id }, data: { remarks: edit.remarks } });
     return;
   }

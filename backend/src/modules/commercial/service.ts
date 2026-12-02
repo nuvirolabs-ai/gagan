@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "../../lib/prisma";
 import { calculateCommercialQuote, CommercialQuoteLine, ManagerFreight } from "../../lib/commercialQuote";
-import { configuredRoutingClass, resolveSalesOrderAllocation, RoutingEntity, RoutingPolicyError, SalesOrderRoutingPlan, type RoutingProduct } from "./routing";
+import { configuredRoutingClass, instantMixSaleUnit, resolveSalesOrderAllocation, RoutingEntity, RoutingPolicyError, SalesOrderRoutingPlan, type RoutingProduct } from "./routing";
 import { attributeInvoiceOutstanding } from "../finance/entityAttribution";
 
 export type CommercialSnapshot = ReturnType<typeof calculateCommercialQuote> & {
@@ -42,7 +42,7 @@ export function normalizedLines(items: {variantId: string; qty: number}[]) {
 export function commercialRouting(
   retailer: { deliveryCity: string | null; shopAddress: string; addressLine2: string | null; pincode: string | null },
   items: { variantId: string; qty: number }[],
-  variants: { id: string; routingClass: string | null; sellingEntity?: string | null; routingBagEquivalent: Prisma.Decimal | null; unitWeightKg: Prisma.Decimal; unitsPerCase: number; product?: RoutingProduct }[],
+  variants: { id: string; routingClass: string | null; sellingEntity?: string | null; routingBagEquivalent: Prisma.Decimal | null; unitWeightKg: Prisma.Decimal; unitsPerCase: number; unit?: string; catalogIdentityMasterPack?: string | null; product?: RoutingProduct }[],
 ) {
   if (variants.every(variant => configuredRoutingClass(variant) === null)) return undefined;
 
@@ -62,12 +62,12 @@ export function commercialRouting(
           quantity: item.qty,
           routingClass,
           fixedEntity,
-          // Fixed-policy routing classes (Laxmi Toor, Instant Mix, or fixed company)
-          // never use a per-SKU bag equivalent, so stale DB values must not block quotes.
+          // Laxmi Toor, Instant Mix, and fixed companies have dedicated rules.
           routingBagEquivalent: (!routingClass || routingClass === "LAXMI_TOOR" || routingClass === "INSTANT_MIX")
             ? null
             : variant.routingBagEquivalent,
           caseWeightKg: variant.unitWeightKg.mul(variant.unitsPerCase),
+          instantMixSaleUnit: routingClass === "INSTANT_MIX" ? instantMixSaleUnit(variant) : undefined,
         };
       }),
     });

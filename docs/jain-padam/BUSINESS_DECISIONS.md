@@ -9,17 +9,17 @@
 
 ## BD-01 — Instant Mix unit aggregation
 
-**Status: RESOLVED — approved exact conversion.**
+**Status: UPDATED on 2 December 2026 — approved sale-unit distinction.**
 
-The business clarification approves `5 KG Instant Mix = 1 routing bag`.
-For every Instant Mix line, the backend uses the authoritative ordered weight
-and calculates `orderedKg / 5` with decimal arithmetic and no pre-threshold
-rounding. Multiple Instant Mix lines contribute to the same aggregate, and
-their exact contribution may be combined with eligible BAG products. This
-applies whether or not Laxmi is also present.
+Every full Instant Mix master box or bag contributes one eligible unit per
+pack ordered. For Instant Mix sold loose by weight, the approved conversion
+remains `orderedKg / 5` with exact decimal arithmetic. Both contributions
+join the same aggregate as other eligible products. Laxmi stays excluded.
+Use the catalog's sale pack and conversion fields to distinguish the units.
+Orders 215 and 221 each have three eligible full packs under this clarification.
 
-Supported boundary examples are: 3 KG = 0.6 routing bag, 10 KG = 2, 24 KG =
-4.8, and 25 KG = 5. Laxmi remains Jain and contributes zero. A manually
+For loose weight, 3 KG = 0.6 eligible unit, 10 KG = 2, 24 KG = 4.8,
+and 25 KG = 5. For full packs, three 30 KG boxes contribute three. A manually
 entered `routingBagEquivalent` is not accepted for Instant Mix because it
 could override the approved fixed conversion. Missing/invalid authoritative
 weight remains a data-readiness error, not a guessed conversion.
@@ -45,7 +45,7 @@ current product master represents this as the explicit `routingBagEquivalent`
 value `1.000` per ordered sellable case/unit. A non-BAG UOM must carry its own
 reviewed positive product-master equivalent; the backend never infers a case,
 box, pack, or weight conversion from display text. Instant Mix is the approved
-exception and uses the fixed BD-01 KG ÷ 5 formula instead of this field.
+exception and uses the sale-unit rule in BD-01 instead of this field.
 
 Unconfigured or invalid rows remain blocked with a data-readiness error.
 

@@ -148,11 +148,12 @@ export default function BillingEntitiesAudit() {
     routingClass: "LAXMI_TOOR" | "INSTANT_MIX" | "OTHER";
     quantity: number;
     caseWeightKg: number;
+    instantMixSaleUnit?: "pack" | "kg";
     routingBagEquivalent?: number;
     estimatedRate: number;
   }>>([
     { productName: "Gagan Basmati Rice Classic (30kg)", routingClass: "OTHER", quantity: 6, caseWeightKg: 30, routingBagEquivalent: 1, estimatedRate: 2100 },
-    { productName: "Gagan Gulab Jamun Instant Mix (1kg x 20)", routingClass: "INSTANT_MIX", quantity: 1, caseWeightKg: 20, estimatedRate: 1800 },
+    { productName: "Gagan Gulab Jamun Instant Mix (1kg x 20)", routingClass: "INSTANT_MIX", instantMixSaleUnit: "pack", quantity: 1, caseWeightKg: 20, estimatedRate: 1800 },
     { productName: "Laxmi Toor Dal Premium (30kg)", routingClass: "LAXMI_TOOR", quantity: 2, caseWeightKg: 30, estimatedRate: 4200 },
   ]);
   const [simResult, setSimResult] = useState<any | null>(null);
@@ -225,6 +226,7 @@ export default function BillingEntitiesAudit() {
           routingClass: l.routingClass,
           quantity: Number(l.quantity),
           caseWeightKg: Number(l.caseWeightKg),
+          instantMixSaleUnit: l.routingClass === "INSTANT_MIX" ? l.instantMixSaleUnit ?? "pack" : undefined,
           routingBagEquivalent: l.routingBagEquivalent,
           estimatedRate: Number(l.estimatedRate),
         })),
@@ -665,10 +667,18 @@ export default function BillingEntitiesAudit() {
                         style={{ fontSize: 12, padding: "4px 6px" }}
                       >
                         <option value="OTHER">OTHER (Rice / 1 Bag Eq)</option>
-                        <option value="INSTANT_MIX">INSTANT_MIX (5kg = 1 Bag)</option>
+                        <option value="INSTANT_MIX">Instant Mix</option>
                         <option value="LAXMI_TOOR">LAXMI_TOOR (Always Jain)</option>
                       </select>
                     </div>
+                    {line.routingClass === "INSTANT_MIX" && (
+                      <select aria-label={`Instant Mix sale unit for ${line.productName}`} value={line.instantMixSaleUnit ?? "pack"}
+                        onChange={e => setSimLines(lines => lines.map((entry, index) => index === idx
+                          ? { ...entry, instantMixSaleUnit: e.target.value === "kg" ? "kg" : "pack" } : entry))}>
+                        <option value="pack">Full pack</option>
+                        <option value="kg">Loose by weight</option>
+                      </select>
+                    )}
                     <div style={{ width: 90 }}>
                       <input
                         type="number"

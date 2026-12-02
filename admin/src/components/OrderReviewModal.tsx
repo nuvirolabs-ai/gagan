@@ -56,7 +56,7 @@ export function OrderActionControls({
 }: {
   order: any;
   busy: boolean;
-  pendingAction: "approve" | "reject" | "hold" | "release" | "pack" | null;
+  pendingAction: "approve" | "reject" | "hold" | "release" | "pack" | "refreshRouting" | null;
   holdOpen: boolean;
   holdReason: string;
   holdError: string | null;

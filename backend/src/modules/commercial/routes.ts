@@ -641,6 +641,7 @@ router.post("/admin/commercial/entity-audit/simulate", requireAdminIdentity, asy
       routingClass: z.enum(["LAXMI_TOOR", "INSTANT_MIX", "OTHER"]),
       quantity: z.number().int().positive(),
       caseWeightKg: z.number().positive(),
+      instantMixSaleUnit: z.enum(["pack", "kg"]).optional(),
       routingBagEquivalent: z.number().positive().nullable().optional(),
       estimatedRate: z.number().positive().default(1000),
       gstPercent: z.number().nonnegative().default(5),
@@ -655,6 +656,7 @@ router.post("/admin/commercial/entity-audit/simulate", requireAdminIdentity, asy
       routingClass: l.routingClass,
       routingBagEquivalent: l.routingClass === "INSTANT_MIX" ? null : (l.routingBagEquivalent ? String(l.routingBagEquivalent) : "1.000"),
       caseWeightKg: String(l.caseWeightKg),
+      instantMixSaleUnit: l.instantMixSaleUnit,
     })),
   });
 
@@ -710,7 +712,7 @@ router.put("/admin/commercial/skus/:id",requireAdmin,async(req:AdminRequest,res)
       ctx.addIssue({code:z.ZodIssueCode.custom,path:["routingBagEquivalent"],message:"LAXMI_TOOR does not use a bag equivalent"});
     }
     if (value.routingClass === "INSTANT_MIX" && value.routingBagEquivalent !== null) {
-      ctx.addIssue({code:z.ZodIssueCode.custom,path:["routingBagEquivalent"],message:"INSTANT_MIX uses the fixed ordered KG ÷ 5 conversion; leave bag equivalent blank"});
+      ctx.addIssue({code:z.ZodIssueCode.custom,path:["routingBagEquivalent"],message:"Instant Mix uses the product's sale unit. Leave bag equivalent blank."});
     }
     if (!value.routingClass && value.routingBagEquivalent !== null) {
       ctx.addIssue({code:z.ZodIssueCode.custom,path:["routingClass"],message:"Routing class is required for a bag equivalent"});

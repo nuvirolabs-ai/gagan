@@ -20,10 +20,9 @@ or SAP-outbox logic.
   UOM is BAG is represented by `1.000`; a non-BAG UOM must carry its reviewed
   product-master equivalent. Case/box/pack labels are never converted by
   guessing.
-- `INSTANT_MIX` uses the approved fixed conversion of 5 KG = 1 routing bag.
-  Its contribution is calculated from the authoritative ordered case weight:
-  `orderedKg / 5`. It does not accept a manually supplied bag-equivalent
-  override.
+- `INSTANT_MIX` counts one eligible unit per full master pack. Loose sales by
+  weight use `orderedKg / 5`. The catalog identifies the sale unit, and
+  Instant Mix has no manually supplied bag-equivalent override.
 - Prices, GST, case weight, and freight remain server-authoritative and are
   frozen into the existing quote/order/invoice snapshots.
 
@@ -39,7 +38,8 @@ or SAP-outbox logic.
    - approved BAG product: ordered bags × 1;
    - another non-BAG product: ordered quantity × its explicit positive
      `routingBagEquivalent`;
-   - Instant Mix: ordered KG ÷ 5, without rounding before comparison.
+   - full Instant Mix packs: ordered packs × 1;
+   - loose Instant Mix: ordered KG ÷ 5, without rounding before comparison.
 4. If the aggregate is below 5 routing bags, every eligible remaining line
    routes to Jain. If it is at least 5, every eligible remaining line routes
    to Padam. The threshold moves the entire eligible group; it does not split
@@ -47,9 +47,9 @@ or SAP-outbox logic.
 5. Therefore Laxmi plus less than five eligible routing bags is all Jain;
    Laxmi plus five or more keeps Laxmi Jain and routes the remaining eligible
    lines to Padam.
-6. Multiple Instant Mix lines contribute their exact decimal ordered-KG ÷ 5
-   values to the same aggregate. Examples: 3 KG = 0.6, 10 KG = 2, 24 KG =
-   4.8, and 25 KG = 5 routing bags.
+6. Full packs and loose Instant Mix can contribute to the same aggregate.
+   Three full boxes contribute three. For loose sales, 3 KG = 0.6,
+   10 KG = 2, 24 KG = 4.8, and 25 KG = 5 eligible units.
 7. Missing or invalid classification, destination, weight, or explicit
    non-BAG/BAG contribution returns a structured data-readiness error. No
    seller is guessed and no safe subset of a cart is submitted.

@@ -483,6 +483,35 @@ describe("company order lifecycle", () => {
     expect(audit.metadata).toMatchObject({ previousSnapshot: before.commercialSnapshot });
   });
 
+  it("refreshes a pending pack previously counted by weight through the audited order edit", async () => {
+    await setDestination(outside);
+    const input = "M25:3 LT:1";
+    const variantId = variants.get("M25")!;
+    const orderId = await submit(input, await quote(input));
+    expect((await readCompanyOrders(orderId)).map(order => order.company)).toEqual([JT, PI]);
+    const before = await prisma.order.findUniqueOrThrow({ where: { id: orderId } });
+    await prisma.variant.update({ where: { id: variantId }, data: { catalogIdentityMasterPack: "25KG BOX" } });
+    try {
+      const editPath = `/admin/orders/${orderId}`;
+      const admin = `Bearer ${adminToken}`;
+      const first = await request(server).put(editPath).set("Authorization", admin).send({ routing: {} }).expect(200);
+      expect(first.body.order).toMatchObject({
+        status: "placed", orderTotal: before.orderTotal.toString(),
+        commercialSnapshot: { quote: { routing: { ruleVersion: "jain-padam-v3", eligibleContributionBags: "3.000" } } },
+      });
+      const [jain] = await readCompanyOrders(orderId);
+      expect(jain.company).toBe(JT);
+      expect(jain.items).toHaveLength(2);
+      await request(server).put(editPath).set("Authorization", admin).send({ routing: {} }).expect(200);
+      expect((await readCompanyOrders(orderId)).map(order => order.id)).toEqual([jain.id]);
+      expect(await prisma.auditEvent.count({ where: { subjectId: orderId, action: "order.company_routing_reconciled" } })).toBe(1);
+      const newOrder = await submit(input, await quote(input));
+      expect((await readCompanyOrders(newOrder)).map(order => order.company)).toEqual([JT]);
+    } finally {
+      await prisma.variant.update({ where: { id: variantId }, data: { catalogIdentityMasterPack: null } });
+    }
+  });
+
   it("routes the verified Laxmi identity as Jain despite an outdated pack code", async () => {
     await setDestination(outside);
     const variantId = variants.get("LT")!;

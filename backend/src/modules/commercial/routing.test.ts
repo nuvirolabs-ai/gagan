@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolveSalesOrderAllocation } from "./routing";
+import { instantMixSaleUnit, resolveSalesOrderAllocation } from "./routing";
 
 const line = (
   variantId: string,
@@ -16,12 +16,48 @@ const line = (
 });
 
 const instant = (variantId: string, kilograms: number | string, quantity = 1) =>
-  line(variantId, "INSTANT_MIX", quantity, null, String(kilograms));
+  ({ ...line(variantId, "INSTANT_MIX", quantity, null, String(kilograms)), instantMixSaleUnit: "kg" as const });
+
+const fullPack = (variantId: string, quantity = 1) =>
+  ({ ...instant(variantId, "30", quantity), instantMixSaleUnit: "pack" as const });
 
 const entitiesById = (plan: ReturnType<typeof resolveSalesOrderAllocation>) =>
   Object.fromEntries(plan.lines.map((entry) => [entry.variantId, entry.entity]));
 
 describe("Jain/Padam sales-order routing policy", () => {
+  it("counts each 30 kg master pack once on the Dewas and Khandwa baskets", () => {
+    const packs = [fullPack("idli"), fullPack("dosa"), fullPack("dahivada")];
+    for (const [city, lines] of [["Dewas", packs], ["Khandwa", [...packs, line("laxmi", "LAXMI_TOOR")]]] as const) {
+      const plan = resolveSalesOrderAllocation({ destinationCity: city, lines: [...lines] });
+      expect(plan).toMatchObject({ ruleVersion: "jain-padam-v3", eligibleContributionBags: "3.000" });
+      expect(plan.lines.every(entry => entry.entity === "jain_traders")).toBe(true);
+      expect(plan.lines.find(entry => entry.variantId === "idli")).toMatchObject({
+        orderedKg: "30.000", contributionBags: "1.000", contributionBasis: "INSTANT_MIX_FULL_PACK",
+      });
+    }
+  });
+
+  it("combines full packs with loose weight and other eligible bags at exactly five", () => {
+    const plan = resolveSalesOrderAllocation({
+      destinationCity: "Dewas",
+      lines: [fullPack("idli", 2), instant("loose", 10), line("rice", "OTHER"), line("laxmi", "LAXMI_TOOR")],
+    });
+    expect(plan.eligibleContributionBags).toBe("5.000");
+    expect(entitiesById(plan)).toEqual({
+      idli: "padam_international", loose: "padam_international", rice: "padam_international", laxmi: "jain_traders",
+    });
+  });
+
+  it("uses the master pack and keeps ambiguous units out of the loose-weight path", () => {
+    expect(instantMixSaleUnit({ catalogIdentityMasterPack: "2.4KG BAG", unitsPerCase: 6, unit: "pcs" })).toBe("pack");
+    expect(instantMixSaleUnit({ catalogIdentityMasterPack: "30KG Box", unitsPerCase: 75, unit: "g" })).toBe("pack");
+    expect(instantMixSaleUnit({ unitsPerCase: 75, unit: "g" })).toBe("pack");
+    expect(instantMixSaleUnit({ unitsPerCase: 1, unit: "kg" })).toBe("kg");
+    expect(instantMixSaleUnit({ unitsPerCase: 1, unit: "pcs" })).toBeUndefined();
+    expect(() => resolveSalesOrderAllocation({
+      destinationCity: "Dewas", lines: [line("unknown", "INSTANT_MIX")],
+    })).toThrow("ROUTING_DATA_NOT_READY");
+  });
   it("routes the entire Indore City order to Jain, regardless of threshold", () => {
     const plan = resolveSalesOrderAllocation({
       destinationCity: "Indore City",

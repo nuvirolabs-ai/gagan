@@ -3,6 +3,22 @@ import { Prisma } from "@prisma/client";
 export type RoutingClass = "LAXMI_TOOR" | "INSTANT_MIX" | "OTHER";
 export type RoutingLineClass = RoutingClass | "FIXED_ENTITY";
 export type RoutingEntity = "jain_traders" | "padam_international";
+export type InstantMixSaleUnit = "pack" | "kg";
+
+export function instantMixSaleUnit(variant: {
+  catalogIdentityMasterPack?: string | null;
+  unitsPerCase: number;
+  unit?: string;
+}): InstantMixSaleUnit | undefined {
+  const masterPack = variant.catalogIdentityMasterPack?.trim() ?? "";
+  // Use the sellable master-pack identity. Some packed SKUs contain "Loose"
+  // in the product name, which does not change how they are ordered.
+  if (/\b(?:bag|box|carton|pack|case)s?\b/i.test(masterPack)) return "pack";
+  if (!masterPack && variant.unitsPerCase > 1) return "pack";
+  if (variant.unitsPerCase === 1 && variant.unit?.trim().toLowerCase() === "kg"
+      && (!masterPack || /\b(?:loose|bulk|weighed)\b/i.test(masterPack))) return "kg";
+  return undefined;
+}
 
 export const LAXMI_LPP_PRODUCT_KEY = "real-catalogue:product:c6b7706f00f9c8bf7346168c19b37fd0b778ac5c85e8deb007e11a07f76a3f27";
 export type RoutingProduct = { catalogKey: string | null; sapMaterialId: string | null; name: string };
@@ -34,6 +50,7 @@ export interface SalesOrderRoutingInputLine {
   fixedEntity?: RoutingEntity | null;
   routingBagEquivalent: string | Prisma.Decimal | null;
   caseWeightKg: string | Prisma.Decimal;
+  instantMixSaleUnit?: InstantMixSaleUnit;
 }
 
 export interface SalesOrderRoutingLine {
@@ -41,13 +58,13 @@ export interface SalesOrderRoutingLine {
   entity: RoutingEntity;
   routingClass: RoutingLineClass;
   contributionBags: string | null;
-  contributionBasis: "NOT_APPLICABLE" | "EXPLICIT_ROUTING_BAG_EQUIVALENT" | "INSTANT_MIX_KG_DIV_5";
+  contributionBasis: "NOT_APPLICABLE" | "EXPLICIT_ROUTING_BAG_EQUIVALENT" | "INSTANT_MIX_KG_DIV_5" | "INSTANT_MIX_FULL_PACK";
   orderedKg: string | null;
   reason: string;
 }
 
 export interface SalesOrderRoutingPlan {
-  ruleVersion: "jain-padam-v2";
+  ruleVersion: "jain-padam-v2" | "jain-padam-v3";
   destinationCity: string;
   destination: "INDORE_CITY" | "OUTSIDE_INDORE";
   threshold: { value: "5.00"; unit: "bags" };
@@ -118,15 +135,6 @@ function contributionForLine(line: SalesOrderRoutingInputLine, klass: RoutingLin
   }
 
   if (klass === "INSTANT_MIX") {
-    // The approved policy is fixed: 5 KG of ordered Instant Mix equals one
-    // routing bag. The product's authoritative case weight comes from the
-    // product master; no client-provided conversion is accepted here.
-    if (line.routingBagEquivalent !== null && line.routingBagEquivalent !== undefined) {
-      throw new RoutingPolicyError("ROUTING_DATA_NOT_READY", {
-        variantId: line.variantId,
-        reason: "instant_mix_uses_fixed_5kg_conversion_leave_bag_equivalent_blank",
-      });
-    }
     const orderedKg = decimal(line.caseWeightKg, "caseWeightKg").mul(line.quantity);
     if (!orderedKg.isPositive()) {
       throw new RoutingPolicyError("ROUTING_DATA_NOT_READY", {
@@ -134,10 +142,17 @@ function contributionForLine(line: SalesOrderRoutingInputLine, klass: RoutingLin
         reason: "instant_mix_weight_required",
       });
     }
+    if (!line.instantMixSaleUnit) {
+      throw new RoutingPolicyError("ROUTING_DATA_NOT_READY", {
+        variantId: line.variantId,
+        reason: "instant_mix_sale_unit_required",
+      });
+    }
+    const fullPack = line.instantMixSaleUnit === "pack";
     return {
-      bags: orderedKg.div(INSTANT_MIX_KG_PER_ROUTING_BAG),
+      bags: fullPack ? new Prisma.Decimal(line.quantity) : orderedKg.div(INSTANT_MIX_KG_PER_ROUTING_BAG),
       orderedKg,
-      basis: "INSTANT_MIX_KG_DIV_5",
+      basis: fullPack ? "INSTANT_MIX_FULL_PACK" : "INSTANT_MIX_KG_DIV_5",
     };
   }
 
@@ -187,7 +202,7 @@ export function resolveSalesOrderAllocation(input: {
     if (line.routingClass === "INSTANT_MIX" && line.routingBagEquivalent !== null && line.routingBagEquivalent !== undefined) {
       throw new RoutingPolicyError("ROUTING_DATA_NOT_READY", {
         variantId: line.variantId,
-        reason: "instant_mix_uses_fixed_5kg_conversion_leave_bag_equivalent_blank",
+          reason: "instant_mix_uses_sale_unit_leave_bag_equivalent_blank",
       });
     }
   }
@@ -237,17 +252,20 @@ export function resolveSalesOrderAllocation(input: {
     };
   });
 
+  const hasInstantMix = classified.some(line => line.routingClass === "INSTANT_MIX");
+  const useNewMixRule = hasInstantMix && destination.destination === "OUTSIDE_INDORE";
+  const explanation = destination.destination === "INDORE_CITY"
+    ? "Indore City routes eligible products to Jain Traders."
+    : `${allJain ? "Eligible quantity below five routes to Jain Traders." : "Eligible quantity of five or more routes to Padam International."} Laxmi Toor Dal stays with Jain Traders and contributes zero.${
+        useNewMixRule ? " Each full Instant Mix pack contributes one. Loose Instant Mix contributes ordered kg ÷ 5." : ""
+      }`;
   return {
-    ruleVersion: "jain-padam-v2",
+    ruleVersion: useNewMixRule ? "jain-padam-v3" : "jain-padam-v2",
     destinationCity: destination.display,
     destination: destination.destination,
     threshold: { value: "5.00", unit: "bags" },
     eligibleContributionBags: exactDecimalText(eligibleContribution),
     lines,
-    explanation: destination.destination === "INDORE_CITY"
-      ? "Indore City destination routes the entire order to Jain Traders."
-      : allJain
-        ? "Eligible products are below the 5-bag threshold; the order routes to Jain Traders, with Laxmi Toor Dal always Jain and Instant Mix counted as ordered KG ÷ 5."
-        : "Eligible products meet the 5-bag threshold; eligible products route to Padam International, Laxmi Toor Dal remains Jain, and Instant Mix is counted as ordered KG ÷ 5.",
+    explanation,
   };
 }

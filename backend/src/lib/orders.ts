@@ -202,6 +202,8 @@ export async function createOrderForRetailer(
           productId: true,
           unitsPerCase: true,
           unitWeightKg: true,
+          unit: true,
+          catalogIdentityMasterPack: true,
           sellingEntity: true,
           routingClass: true,
           routingBagEquivalent: true,
@@ -252,7 +254,8 @@ export async function createOrderForRetailer(
       }
       const packChanged = routing && accepted.lines.some(line =>
         !conversionById.get(line.variantId)?.eq(line.caseWeightKg));
-      if (packChanged || !isDeepStrictEqual(accepted.routing, routing)) {
+      const savedRouting = accepted.routing && { ...accepted.routing, explanation: routing?.explanation };
+      if (packChanged || !isDeepStrictEqual(savedRouting, routing)) {
         if (quote) await tx.commercialQuote.update({ where: { id: quote.id }, data: { expiresAt: new Date() } });
         return { ok: false, status: 409, body: { error: "quote_changed_or_expired", reason: "routing_inputs_changed" } };
       }

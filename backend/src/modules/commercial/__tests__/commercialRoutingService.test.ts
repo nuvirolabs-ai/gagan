@@ -76,8 +76,8 @@ describe("commercialRouting mixed & legacy SKU guards", () => {
     );
 
     expect(plan).toBeDefined();
-    expect(plan?.eligibleContributionBags).toBe("6.000");
-    expect(plan?.lines[0]?.entity).toBe("padam_international");
+    expect(plan?.eligibleContributionBags).toBe("1.000");
+    expect(plan?.lines[0]).toMatchObject({ entity: "jain_traders", contributionBasis: "INSTANT_MIX_FULL_PACK" });
   });
 
   it("still throws ROUTING_CLASS_REQUIRED with productName details for genuinely unconfigured SKUs", () => {

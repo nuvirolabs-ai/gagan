@@ -21,7 +21,6 @@ const UNDER_PROCESS_CHECKBOXES = [
   { code: "ACCOUNT_OPENED", label: "#️⃣ New Account Opening (New Account)" },
   { code: "RATE_APPROVAL_SENT", label: "🍓 Order Sent for Rate Approval" },
   { code: "SALES_ORDER_APPROVAL_SENT", label: "❤️ Sales Order Sent for Approval" },
-  { code: "SALES_ORDER_CREATED", label: "👍 Sales Order Created" },
   { code: "SALES_ORDER_ON_HOLD", label: "❌ Sales Order on Hold" },
   { code: "ADVANCE_PAYMENT_RECEIVED", label: "✍️ Advance Payment Required for Sales Order" },
 ];
@@ -125,7 +124,7 @@ export function OrderActionControls({
         <button type="button" className="button primary compact" disabled={busy} onClick={onApprove}>{pendingAction === "approve" ? "Approving…" : <>Approve <Icon name="arrow" size={13} /></>}</button>
         <button type="button" className="button danger compact secondary-action" disabled={busy} onClick={onReject}>{pendingAction === "reject" ? "Rejecting…" : "Reject"}</button>
       </>}
-      {order.status === "confirmed" && <button type="button" className="button primary compact" disabled={busy} onClick={onPack}>{pendingAction === "pack" ? "Saving…" : <>Mark packed <Icon name="arrow" size={13} /></>}</button>}
+      {order.status === "confirmed" && <button type="button" className="button primary compact" disabled={busy || onHold || order.cancellationStatus === "pending"} onClick={onPack}>{pendingAction === "pack" ? "Saving…" : <>Sales Order Created <Icon name="arrow" size={13} /></>}</button>}
       {order.status === "packed" && <button type="button" className="button primary compact" disabled={busy} onClick={onAssign}>Assign route <Icon name="arrow" size={13} /></button>}
       {order.status === "out_for_delivery" && <button type="button" className="button primary compact" disabled={busy} onClick={onCapture}>Capture delivery <Icon name="arrow" size={13} /></button>}
       {onHold
@@ -432,7 +431,7 @@ export default function OrderReviewModal({
                 📋 Internal Status Checkboxes
               </strong>
               <span style={{ fontSize: 11, color: "#15803d", display: "block", marginTop: 2 }}>
-                Tick to route order under appropriate operational stage (saved automatically)
+                Internal flags are saved automatically.
               </span>
             </div>
           </div>

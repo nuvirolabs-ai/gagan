@@ -184,6 +184,34 @@ describe("admin order review modal", () => {
     const summary = screen.getByRole("region", { name: "Queue health" });
     expect(within(summary).getByText("₹0")).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole("button", { name: /GGN-00000114/ })).not.toBeInTheDocument());
+    const workspace = screen.getByRole("region", { name: "Selected order workspace" });
+    expect(within(workspace).getByRole("heading", { name: "GGN-00000114" })).toBeInTheDocument();
+    expect(within(workspace).getAllByRole("button", { name: "Sales Order Created" })[0]).toBeEnabled();
+  });
+
+  it("creates the sales order through packing and opens dispatch for the same order after it leaves the queue", async () => {
+    let packed: any[] = [];
+    placed = [];
+    confirmed = [{ ...placedOrder, status: "confirmed" }];
+    mocks.orders.mockImplementation(async (status?: string) => ({
+      orders: status === "confirmed" ? confirmed : status === "packed" ? packed : [],
+    }));
+    mocks.pack.mockImplementation(async () => {
+      packed = [{ ...confirmed[0], status: "packed" }];
+      confirmed = [];
+      return { order: packed[0] };
+    });
+    render(<MemoryRouter initialEntries={["/orders?status=confirmed"]}><Orders /></MemoryRouter>);
+    const dialog = await openReview();
+    expect(within(dialog).queryByRole("checkbox", { name: /Sales Order Created/ })).not.toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Sales Order Created" }));
+
+    const workspace = await screen.findByRole("region", { name: "Selected order workspace" });
+    expect(mocks.pack).toHaveBeenCalledExactlyOnceWith("order-114");
+    expect(within(workspace).getByRole("heading", { name: "GGN-00000114" })).toBeInTheDocument();
+    expect(within(workspace).getAllByRole("button", { name: "Assign route" })[0]).toBeEnabled();
+    await waitFor(() => expect(screen.queryByRole("button", { name: /GGN-00000114/ })).not.toBeInTheDocument());
+    expect(workspace).toBeInTheDocument();
   });
 
   it("submits changed quantities together with approval when correcting a routed order", async () => {

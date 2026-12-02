@@ -282,7 +282,7 @@ function AdminOrders() {
   const [warehouses, setWarehouses] = useState<Array<{ code: string; name: string; city: string }>>(() => cachedAdminWarehouses);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [reviewId, setReviewId] = useState(() => searchParams.get("review"));
-  const [detailId, setDetailId] = useState<string | null>(null);
+  const [workspaceOrder, setWorkspaceOrder] = useState<({ id: string } & Record<string, any>) | null>(null);
   const [loading, setLoading] = useState(() => !cachedQueueData[TABS.some((item) => item.key === requestedTab) ? requestedTab! : "placed"]);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -417,7 +417,7 @@ function AdminOrders() {
   useEffect(() => { if (requestedTab && TABS.some((item) => item.key === requestedTab) && requestedTab !== tab) setTab(requestedTab); }, [requestedTab, tab]);
 
   const reviewOrder = orders.find((order) => order.id === reviewId) ?? null;
-  const detailOrder = orders.find((order) => order.id === detailId) ?? null;
+  const detailOrder = orders.find((order) => order.id === workspaceOrder?.id) ?? workspaceOrder;
   const selected = orders.find((order) => order.id === selectedId) ?? reviewOrder ?? detailOrder;
   const selectedTab = TABS.find((item) => item.key === tab)?.label ?? "Orders";
   const metricOrders = useMemo(() => filterTab(queueData, statusByOrderId), [filterTab, queueData, statusByOrderId]);
@@ -669,13 +669,17 @@ function AdminOrders() {
   };
 
   const openDetails = (order: any) => {
-    setDetailId(order.id);
+    setWorkspaceOrder(order);
     setSelectedId(order.id);
     setReviewId(null);
-    window.requestAnimationFrame(() => document.getElementById("order-workspace")?.scrollIntoView?.({ block: "start" }));
+    window.requestAnimationFrame(() => {
+      const workspace = document.getElementById("order-workspace");
+      workspace?.focus();
+      workspace?.scrollIntoView?.({ block: "start" });
+    });
   };
 
-  const scheduleDeparture = (orderId: string, remaining: any[]) => {
+  const scheduleDeparture = (orderId: string, remaining: any[], keepWorkspace = false) => {
     clearDeparture();
     const index = orders.findIndex((order) => order.id === orderId);
     const nextId = remaining[index]?.id ?? remaining[index - 1]?.id ?? remaining[0]?.id ?? null;
@@ -683,14 +687,16 @@ function AdminOrders() {
       departureTimer.current = null;
       setOrders(remaining);
       setSelectedId((current) => current === orderId ? nextId : current);
-      setDetailId((current) => current === orderId ? null : current);
-      focusQueueElement(nextId);
+      if (!keepWorkspace) {
+        setWorkspaceOrder((current) => current?.id === orderId ? null : current);
+        focusQueueElement(nextId);
+      }
     }, ORDER_DEPARTURE_MS);
   };
 
   const act = async (id: string, action: Exclude<PendingAction, null>, fn: () => Promise<unknown>, message: string) => {
     if (inFlight.current) return;
-    const previous = orders.find((order) => order.id === id);
+    const previous = orders.find((order) => order.id === id) ?? (detailOrder?.id === id ? detailOrder : null);
     if (!previous) return;
     inFlight.current = true;
     setBusyId(id);
@@ -700,24 +706,32 @@ function AdminOrders() {
     try {
       const result = await fn();
       const updated = mergeCanonicalOrder(previous, result);
+      const openNextStep = (action === "pack" && updated.status === "packed")
+        || (action === "approve" && previous.status === "placed" && updated.status === "confirmed");
+      let currentOrder = updated;
       let remaining = metricOrders.filter((order) => order.id !== id);
       try {
         const { queues, statuses } = await fetchQueues();
         const returnedStatus = statuses.get(id);
-        const overlaid = returnedStatus ? { ...updated, internalStatus: { ...(updated.internalStatus ?? {}), ...returnedStatus } } : updated;
+        currentOrder = returnedStatus ? { ...updated, internalStatus: { ...(updated.internalStatus ?? {}), ...returnedStatus } } : updated;
         const serverRows = filterTab(queues, statuses);
         remaining = serverRows.filter((order) => order.id !== id);
         const stillQueued = serverRows.some((order) => order.id === id);
-        publishQueues(queues, statuses, overlaid);
-        if (!stillQueued) scheduleDeparture(id, remaining);
+        publishQueues(queues, statuses, currentOrder);
+        if (!stillQueued) scheduleDeparture(id, remaining, openNextStep);
       } catch (refreshErr) {
         setOrders((current) => current.map((order) => order.id === id ? updated : order));
         setError(refreshErr instanceof Error ? refreshErr.message : "Order updated, but the queue could not refresh.");
       }
       setNotice(message);
-      setReviewId(null);
+      if (openNextStep) {
+        openDetails(currentOrder);
+      } else {
+        setWorkspaceOrder((current) => current?.id === id ? currentOrder : current);
+        setReviewId(null);
+        window.requestAnimationFrame(() => focusQueueElement(id));
+      }
       setHoldFor(null);
-      window.requestAnimationFrame(() => focusQueueElement(id));
     } catch (err) {
       setError(explain(err, "Action failed"));
     } finally {
@@ -754,7 +768,7 @@ function AdminOrders() {
     onApproveCancellation={(note) => void act(order.id, "reject", () => api.approveCancellation(order.id, note), "Order cancellation approved")}
     onRejectCancellation={(note) => void act(order.id, "reject", () => api.rejectCancellation(order.id, note), "Cancellation request declined")}
     onRelease={() => void act(order.id, "release", () => api.releaseOrderHold(order.id), "Order hold released")}
-    onPack={() => void act(order.id, "pack", () => api.pack(order.id), "Order marked packed")}
+    onPack={() => void act(order.id, "pack", () => api.pack(order.id), "Sales order created")}
     onAssign={() => { setReviewId(null); setAssignOrder(order); }}
     onCapture={() => { setReviewId(null); setPodOrder(order); }}
   />;
@@ -1223,9 +1237,9 @@ function AdminOrders() {
           </button>
         );
       })}</div></section>
-      <aside className="order-side-note"><SectionLabel>Queue read</SectionLabel><strong>{outsideSla > 0 ? `${outsideSla} orders have crossed the twelve-hour band.` : "No order has crossed the twelve-hour band."}</strong><p>{selected ? `${formatOrderRef(selected)} is ${ageLabel(selected.createdAt)} old. Review and act from the queue. Open the full workspace only for ledger, retailer, or SAP detail.` : "Open an order to review the next safe action without leaving this list."}</p>{selected ? <button className="text-button" onClick={() => { setSelectedId(null); setReviewId(null); setDetailId(null); }}>clear selection <Icon name="arrow" size={14} /></button> : null}</aside>
+      <aside className="order-side-note"><SectionLabel>Queue read</SectionLabel><strong>{outsideSla > 0 ? `${outsideSla} orders have crossed the twelve-hour band.` : "No order has crossed the twelve-hour band."}</strong><p>{selected ? `${formatOrderRef(selected)} is ${ageLabel(selected.createdAt)} old. Review and act from the queue. Open the full workspace only for ledger, retailer, or SAP detail.` : "Open an order to review the next safe action without leaving this list."}</p>{selected ? <button className="text-button" onClick={() => { setSelectedId(null); setReviewId(null); setWorkspaceOrder(null); }}>clear selection <Icon name="arrow" size={14} /></button> : null}</aside>
     </div>
-    {detailOrder ? <section className="order-workspace" id="order-workspace" aria-label="Selected order workspace"><div className="workspace-heading"><div><SectionLabel>Order workspace / selected object</SectionLabel><h2>{formatOrderRef(detailOrder)}</h2><p>{detailOrder.retailer?.name ?? "Retailer unavailable"} · placed {ageLabel(detailOrder.createdAt)} ago{detailOrder.retailer?.phone ? ` · ${detailOrder.retailer.phone}` : ""}</p></div><div className={`workspace-status ${toneFor(detailOrder)}`}><span className="status-dot" />{STATUS_LABEL[detailOrder.status] ?? detailOrder.status}<strong>{inr(Number(detailOrder.orderTotal ?? 0))}</strong></div></div><div className="workspace-hero"><div className="hero-value"><span>order value</span><strong>{inr(Number(detailOrder.orderTotal ?? 0))}</strong><small>{detailOrder.items?.length ?? 0} lines · {detailOrder.delivery?.routeId ? `route ${detailOrder.delivery.routeId}` : "route not assigned"}</small><div style={{ marginTop: 8, display: "flex", gap: 8, flexWrap: "wrap" }}><span style={{ padding: "2px 8px", background: "#e0f2fe", borderRadius: 4, fontSize: 12, color: "#0369a1", fontWeight: 600 }}>👤 Salesperson: {detailOrder.salespersonName || "Direct"} ({detailOrder.punchedByLabel || "Retailer Direct"})</span><span style={{ padding: "2px 8px", background: "#f3e8ff", borderRadius: 4, fontSize: 12, color: "#6b21a8", fontWeight: 600 }}>🏢 Fulfillment Warehouse: {detailOrder.warehouseName || "Indore Central Fulfillment Hub"} ({detailOrder.warehouseCode || "WH-001"})</span><span style={{ padding: "2px 8px", background: orderBillingEntity(detailOrder).bg, borderRadius: 4, fontSize: 12, color: orderBillingEntity(detailOrder).color, fontWeight: 600 }}>📑 Billing Entity: {orderBillingEntity(detailOrder).label}</span></div></div><div className={`hero-decision ${detailOrder.status === "placed" || detailOrder.sapSyncStatus === "failed" ? "critical" : ""}`}><span className="decision-kicker"><i className="status-dot" /> next safe action</span><strong>{NEXT_ACTION[detailOrder.status] ?? "Inspect order"}</strong><p>{dependencyCopy(detailOrder)}</p>{actionControls(detailOrder, "workspace")}</div></div><div className="workspace-columns"><main><section className="diagnostic-section"><div className="section-head"><div><SectionLabel>Diagnostic instrument</SectionLabel><h2>Order health</h2></div><span className="small-note">canonical fields only</span></div><HealthMatrix order={detailOrder} /><Journey order={detailOrder} /></section><section className="items-section"><div className="section-head"><div><SectionLabel>Commercial lines</SectionLabel><h2>Items <em>{detailOrder.items?.length ?? 0} lines</em></h2></div><span className="small-note">unit prices from order</span></div>{Array.isArray((detailOrder.commercialSnapshot?.quote ?? detailOrder.commercialSnapshot)?.lines) ? <Breakdown value={detailOrder.commercialSnapshot?.quote ?? detailOrder.commercialSnapshot}/> : null}<div className="item-ledger" hidden={!!detailOrder.commercialSnapshot}><div><span>item</span><span>ordered</span><span>unit price</span><span>line value</span></div>{(detailOrder.items ?? []).map((item: any) => {
+    {detailOrder ? <section className="order-workspace" id="order-workspace" tabIndex={-1} aria-label="Selected order workspace"><div className="workspace-heading"><div><SectionLabel>Order workspace / selected object</SectionLabel><h2>{formatOrderRef(detailOrder)}</h2><p>{detailOrder.retailer?.name ?? "Retailer unavailable"} · placed {ageLabel(detailOrder.createdAt)} ago{detailOrder.retailer?.phone ? ` · ${detailOrder.retailer.phone}` : ""}</p></div><div className={`workspace-status ${toneFor(detailOrder)}`}><span className="status-dot" />{STATUS_LABEL[detailOrder.status] ?? detailOrder.status}<strong>{inr(Number(detailOrder.orderTotal ?? 0))}</strong></div></div><div className="workspace-hero"><div className="hero-value"><span>order value</span><strong>{inr(Number(detailOrder.orderTotal ?? 0))}</strong><small>{detailOrder.items?.length ?? 0} lines · {detailOrder.delivery?.routeId ? `route ${detailOrder.delivery.routeId}` : "route not assigned"}</small><div style={{ marginTop: 8, display: "flex", gap: 8, flexWrap: "wrap" }}><span style={{ padding: "2px 8px", background: "#e0f2fe", borderRadius: 4, fontSize: 12, color: "#0369a1", fontWeight: 600 }}>👤 Salesperson: {detailOrder.salespersonName || "Direct"} ({detailOrder.punchedByLabel || "Retailer Direct"})</span><span style={{ padding: "2px 8px", background: "#f3e8ff", borderRadius: 4, fontSize: 12, color: "#6b21a8", fontWeight: 600 }}>🏢 Fulfillment Warehouse: {detailOrder.warehouseName || "Indore Central Fulfillment Hub"} ({detailOrder.warehouseCode || "WH-001"})</span><span style={{ padding: "2px 8px", background: orderBillingEntity(detailOrder).bg, borderRadius: 4, fontSize: 12, color: orderBillingEntity(detailOrder).color, fontWeight: 600 }}>📑 Billing Entity: {orderBillingEntity(detailOrder).label}</span></div></div><div className={`hero-decision ${detailOrder.status === "placed" || detailOrder.sapSyncStatus === "failed" ? "critical" : ""}`}><span className="decision-kicker"><i className="status-dot" /> next safe action</span><strong>{NEXT_ACTION[detailOrder.status] ?? "Inspect order"}</strong><p>{dependencyCopy(detailOrder)}</p>{actionControls(detailOrder, "workspace")}</div></div><div className="workspace-columns"><main><section className="diagnostic-section"><div className="section-head"><div><SectionLabel>Diagnostic instrument</SectionLabel><h2>Order health</h2></div><span className="small-note">canonical fields only</span></div><HealthMatrix order={detailOrder} /><Journey order={detailOrder} /></section><section className="items-section"><div className="section-head"><div><SectionLabel>Commercial lines</SectionLabel><h2>Items <em>{detailOrder.items?.length ?? 0} lines</em></h2></div><span className="small-note">unit prices from order</span></div>{Array.isArray((detailOrder.commercialSnapshot?.quote ?? detailOrder.commercialSnapshot)?.lines) ? <Breakdown value={detailOrder.commercialSnapshot?.quote ?? detailOrder.commercialSnapshot}/> : null}<div className="item-ledger" hidden={!!detailOrder.commercialSnapshot}><div><span>item</span><span>ordered</span><span>unit price</span><span>line value</span></div>{(detailOrder.items ?? []).map((item: any) => {
   const unitRate = Number(item.unitPrice ?? 0);
   const caseWeightKg = Number(item.caseWeightKg ?? item.caseWeightKgSnapshot ?? (item.variant?.unitWeightKg ? Number(item.variant.unitWeightKg) * (item.variant.unitsPerCase ?? 1) : 0));
   const isBox = (item.outerPack === "Box") || item.variant?.catalogIdentityMasterPack?.toUpperCase()?.includes("BOX");

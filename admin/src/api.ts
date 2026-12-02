@@ -285,6 +285,7 @@ export const api = {
   },
   warehouseOrder: (id: string) => request(`/admin/warehouse-orders/${id}?_t=${Date.now()}`),
   warehouseRoutes: () => request("/admin/warehouse-orders/routes"),
+  approveWarehouseOrder: (id: string) => post(`/admin/warehouse-orders/${id}/approve`),
   packWarehouseOrder: (id: string) => post(`/admin/warehouse-orders/${id}/pack`),
   rejectWarehouseOrder: (id: string, reason: string) =>
     post(`/admin/warehouse-orders/${id}/reject`, { reason }),

@@ -300,5 +300,35 @@ describe("warehouse order API on local PostgreSQL", () => {
     expect(delivered.body.order.status).toBe("delivered");
     expect(delivered.body).toHaveProperty("invoiceId");
   });
+
+  it("approves authorized salesperson orders in Warehouse for managers only", async () => {
+    const manager = await tokenFor("warehouse_manager");
+    const approval = (token: string) => request(app)
+      .post(`/admin/warehouse-orders/${ids.placed}/approve`)
+      .set("Authorization", `Bearer ${token}`);
+
+    await approval(warehouseToken).expect(403);
+    expect((await approval(manager.token).expect(409)).body.error).toBe("warehouse_salesperson_order_required");
+
+    await prisma.order.update({ where: { id: ids.placed }, data: { placedBy: "rep", isOnHold: true } });
+    expect((await approval(manager.token).expect(409)).body.error).toBe("warehouse_order_on_hold");
+    await prisma.order.update({ where: { id: ids.placed }, data: { isOnHold: false } });
+    expect((await approval(manager.token).expect(409)).body.error).toBe("dispatch_authorization_required");
+
+    const policy = await prisma.creditPolicyVersion.findFirstOrThrow({ where: { active: true } });
+    const assessment = await prisma.creditAssessment.create({ data: {
+      retailerId: ids.retailer, orderId: ids.placed, policyVersionId: policy.id,
+      result: "allowed", projectedExposure: 100, snapshot: {}, reasons: [],
+    } });
+    await prisma.dispatchAuthorization.create({ data: {
+      orderId: ids.placed, assessmentId: assessment.id, version: 1, reason: "Local warehouse approval test",
+    } });
+
+    const approved = await approval(manager.token).expect(200);
+    expect(approved.body.order.status).toBe("confirmed");
+    expect(await prisma.auditEvent.findFirst({ where: { subjectId: ids.placed, action: "order.confirmed" } }))
+      .toMatchObject({ actorStaffId: manager.staffId });
+    await approval(manager.token).expect(409);
+  });
 });
 

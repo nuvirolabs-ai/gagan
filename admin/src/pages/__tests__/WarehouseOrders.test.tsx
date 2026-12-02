@@ -8,13 +8,15 @@ const mocks = vi.hoisted(() => ({
   commercialStatuses: vi.fn(),
   warehouseOrders: vi.fn(),
   warehouseOrder: vi.fn(),
+  approveWarehouseOrder: vi.fn(),
+  permissions: ["staff.manage"] as string[],
   packWarehouseOrder: vi.fn(),
   dispatchWarehouseOrder: vi.fn(),
   deliverWarehouseOrder: vi.fn(),
   downloadWarehouseOrderInvoicePdf: vi.fn(),
 }));
 vi.mock("../../api", () => ({ api: mocks, inr: (value: number) => `₹${value}` }));
-vi.mock("../../useAuth", () => ({ useAuth: () => ({ permissions: ["staff.manage"] }) }));
+vi.mock("../../useAuth", () => ({ useAuth: () => ({ permissions: mocks.permissions }) }));
 
 const order = {
   id: "warehouse-order-1",
@@ -35,6 +37,7 @@ const order = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.permissions = ["staff.manage"];
   mocks.orders.mockResolvedValue({ orders: [] });
   mocks.commercialStatuses.mockResolvedValue({ orders: [] });
   mocks.warehouseOrders.mockResolvedValue({ orders: [order] });
@@ -59,6 +62,29 @@ describe("warehouse order processing", () => {
     expect(dialog.queryByRole("button", { name: /All items validated/ })).not.toBeInTheDocument();
     expect(dialog.getByRole("link", { name: "Review in Orders" })).toHaveAttribute("href",
       "/orders?status=placed&review=warehouse-order-1");
+  });
+
+  it("lets a warehouse manager approve a pending salesperson order in the modal before packing", async () => {
+    mocks.permissions = ["order.warehouse_process", "dispatch.execute"];
+    const placed = { ...order, status: "placed", placedBy: "rep" };
+    mocks.warehouseOrders.mockResolvedValue({ orders: [placed] });
+    mocks.warehouseOrder.mockResolvedValue({ order: placed });
+    const confirmed = { ...placed, status: "confirmed" };
+    mocks.approveWarehouseOrder.mockImplementation(async () => {
+      mocks.warehouseOrders.mockResolvedValue({ orders: [confirmed] });
+      return { order: confirmed };
+    });
+    render(<MemoryRouter><Orders mode="warehouse" /></MemoryRouter>);
+
+    fireEvent.click(await screen.findByRole("button", { name: /North Star Retail/ }));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByRole("button", { name: /Rate Approval/ })).toBeInTheDocument();
+    expect(dialog.queryByRole("button", { name: /Sales Order Created/ })).not.toBeInTheDocument();
+    const approve = dialog.getByRole("button", { name: "Approve order" });
+    await waitFor(() => expect(approve).toBeEnabled());
+    fireEvent.click(approve);
+    expect(mocks.approveWarehouseOrder).toHaveBeenCalledWith(order.id);
+    expect(await dialog.findByRole("button", { name: /Sales Order Created/ })).toBeInTheDocument();
   });
 
   it("requires and submits a matching route for each company document", async () => {

@@ -328,6 +328,12 @@ function humanErrorMessage(code: string | null): string | null {
       return "⚠️ Retailer KYC verification is pending. Please have the Sales Lead approve this retailer before dispatching.";
     case "dispatch_authorization_required":
       return "⚠️ Sales Lead approval is required before warehouse fulfillment can begin.";
+    case "warehouse_order_on_hold":
+      return "Release the order hold before approving this order.";
+    case "warehouse_cancellation_pending":
+      return "Resolve the cancellation request before approving this order.";
+    case "warehouse_salesperson_order_required":
+      return "Retailer-direct orders require review in Orders.";
     case "order_transition_conflict":
       return "⚠️ This order was updated by another team member. Refreshed latest state.";
     default:
@@ -337,6 +343,7 @@ function humanErrorMessage(code: string | null): string | null {
 
 export default function WarehouseOrders() {
   const { permissions, modules } = useAuth();
+  const canApproveWarehouseOrders = permissions?.some(permission => permission === "dispatch.execute" || permission === "staff.manage");
   const canReviewOrders = canAccess(permissions, permissionsFor("orders"), "orders", modules);
   const [filter, setFilter] = useState<QueueFilter>("all");
   const [statusPill, setStatusPill] = useState<string>("all");
@@ -410,6 +417,7 @@ export default function WarehouseOrders() {
 
   // Pop-up Modal State
   const [modalOrder, setModalOrder] = useState<WarehouseOrder | null>(null);
+  const canApproveHere = canApproveWarehouseOrders && modalOrder?.status === "placed" && modalOrder.placedBy === "rep";
   const [modalDetailLoading, setModalDetailLoading] = useState(false);
 
   // Dispatch fields inside modal
@@ -865,6 +873,23 @@ export default function WarehouseOrders() {
       setNotice(nextActive ? `✓ Status updated to ${actionLabel}` : `Cleared ${actionLabel}`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not update status");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleApproveWarehouseOrder = async () => {
+    if (!modalOrder || !canApproveHere || modalOrder.isOnHold || modalOrder.cancellationStatus === "pending") return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await api.approveWarehouseOrder(modalOrder.id);
+      setModalOrder(result.order);
+      setNotice(`Order ${formatOrderRef(modalOrder)} approved. Sales order creation is now available.`);
+      await load(warehouseFilter, false);
+    } catch (cause) {
+      setError(humanErrorMessage(cause instanceof Error ? cause.message : null) ?? explain(cause, "Could not approve order"));
     } finally {
       setBusy(false);
     }
@@ -3031,13 +3056,14 @@ export default function WarehouseOrders() {
                   <div>
                     <strong>Awaiting order approval</strong>
                     <p>Packing becomes available once this order is approved.</p>
-                    {canReviewOrders
+                    {canApproveHere
+                      ? <p>Approve this salesperson order here to make it ready for packing.</p>
+                      : canReviewOrders
                       ? <Link className="text-button" to={`/orders?status=placed&review=${encodeURIComponent(modalOrder.id)}`}>Review in Orders</Link>
                       : <p>Ask the order approver to review {formatOrderRef(modalOrder)} in Orders.</p>}
                   </div>
                 )}
-                {/* 1. Confirmed / Ready to Pack -> Step 1: Order status */}
-                {modalOrder.status === "confirmed" && (
+                {(modalOrder.status === "confirmed" || canApproveHere) && (
                   <div
                     style={{
                       background: "#f0fdf4",
@@ -3056,7 +3082,7 @@ export default function WarehouseOrders() {
                     </div>
 
                     <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                      <button
+                      {modalOrder.status === "confirmed" && <button
                         type="button"
                         style={{
                           background: "#eff6ff",
@@ -3077,7 +3103,7 @@ export default function WarehouseOrders() {
                       >
                         <span style={{ fontSize: 13, fontWeight: 700 }}>✓</span>
                         <span>{busy ? "Validating…" : "All items validated"}</span>
-                      </button>
+                      </button>}
 
                       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
                         {EMOJI_ACTIONS.map((action) => {
@@ -3139,6 +3165,17 @@ export default function WarehouseOrders() {
                       </div>
                     </div>
 
+                    {canApproveHere && (
+                      <div style={{ marginTop: 16 }}>
+                        <button type="button" className="button primary" onClick={() => void handleApproveWarehouseOrder()}
+                          disabled={busy || modalDetailLoading || modalOrder.isOnHold || modalOrder.cancellationStatus === "pending"}>
+                          Approve order
+                        </button>
+                        {modalOrder.isOnHold ? <p>Release the hold before approving this order.</p> : null}
+                        {modalOrder.cancellationStatus === "pending" ? <p>Resolve the cancellation request before approving this order.</p> : null}
+                      </div>
+                    )}
+                    {modalOrder.status === "confirmed" && <>
                     {/* Functional Action Row: Sales Order Created / Rejected */}
                     <div
                       style={{
@@ -3299,6 +3336,7 @@ export default function WarehouseOrders() {
                         </div>
                       </div>
                     )}
+                    </>}
                   </div>
                 )}
 

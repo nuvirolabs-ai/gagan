@@ -429,6 +429,13 @@ router.get("/warehouse-orders/:id", async (req, res) => {
   res.json({ order: projectWarehouseOrder(order, dbWarehouses, dbRoutings) });
 });
 
+router.post(
+  "/warehouse-orders/:id/approve",
+  requireAnyAdminPermission(Permissions.STAFF_MANAGE, Permissions.DISPATCH_EXECUTE),
+  (req: AdminRequest, res) =>
+    transitionOrder(req.params.id, "confirmed", res, req.staffAuth?.staffId ?? null, projectWarehouseOrder, undefined, true)
+);
+
 router.post("/warehouse-orders/:id/pack", (req: AdminRequest, res) =>
   transitionOrder(
     req.params.id,

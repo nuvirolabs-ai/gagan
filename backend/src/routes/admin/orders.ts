@@ -178,6 +178,7 @@ export async function transitionOrder(
   actorStaffId: string | null,
   projectOrder: (order: any) => unknown = (order) => order,
   edit?: RoutingOrderEdit,
+  warehouseApproval = false,
 ) {
   const order = await prisma.order.findUnique({ where: { id: orderId } });
   if (!order) return res.status(404).json({ error: "Order not found" });
@@ -185,7 +186,7 @@ export async function transitionOrder(
   const problem = assertTransition(order.status, to);
   if (problem) return res.status(409).json({ error: problem });
 
-  if (to !== "rejected") {
+  if (to !== "rejected" && !warehouseApproval) {
     const authorization = await prisma.dispatchAuthorization.findFirst({
       where: { orderId, status: "active" },
       select: { id: true },
@@ -195,10 +196,20 @@ export async function transitionOrder(
 
   const updated = await prisma.$transaction(async (tx) => {
     if (to === "confirmed" || to === "packed") {
-      const [locked] = await tx.$queryRaw<Array<{ status: OrderStatus }>>`
-        SELECT "status" FROM "Order" WHERE "id" = ${orderId} FOR UPDATE
+      const [locked] = await tx.$queryRaw<Array<Pick<typeof order, "status" | "placedBy" | "isOnHold" | "cancellationStatus">>>`
+        SELECT "status", "placedBy", "isOnHold", "cancellationStatus" FROM "Order" WHERE "id" = ${orderId} FOR UPDATE
       `;
       if (!locked || locked.status !== order.status) return null;
+      if (warehouseApproval) {
+        if (locked.placedBy !== "rep") throw new CompanySalesOrderError("warehouse_salesperson_order_required");
+        if (locked.isOnHold) throw new CompanySalesOrderError("warehouse_order_on_hold");
+        if (locked.cancellationStatus === "pending") throw new CompanySalesOrderError("warehouse_cancellation_pending");
+        const authorization = await tx.dispatchAuthorization.findFirst({
+          where: { orderId, status: "active", OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
+          select: { id: true },
+        });
+        if (!authorization) throw new CompanySalesOrderError("dispatch_authorization_required");
+      }
       await prepareCompanyOrder(tx, orderId, actorStaffId, edit);
     }
     if (to === "rejected") {

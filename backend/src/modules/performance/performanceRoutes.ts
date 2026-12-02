@@ -159,6 +159,11 @@ export function createSalesLeaderRouter(options: {
   const hierarchy = options.hierarchy ?? defaultHierarchy;
   const router = Router();
   router.use("/sales-leader", options.authenticate);
+  // The Sales App's Team screens always follow the reporting chain. Org-wide
+  // administration and reports retain their separate permissions.
+  const teamAuth = (auth: NonNullable<StaffAuthedRequest["staffAuth"]>) => ({
+    ...auth, permissions: auth.permissions.filter(permission => permission !== Permissions.ORG_VIEW_ALL),
+  });
 
   const sendError = (error: unknown, res: any) => {
     if (error instanceof ScopeError) return res.status(error.status).json({ error: error.code });
@@ -177,7 +182,7 @@ export function createSalesLeaderRouter(options: {
         // salespersonId on the query string narrows within it and can never
         // reach outside it.
         const scope = await scopes.resolveFor(
-          req.staffAuth!,
+          teamAuth(req.staffAuth!),
           typeof req.query.salespersonId === "string" ? req.query.salespersonId : undefined
         );
         res.json(
@@ -217,7 +222,7 @@ export function createSalesLeaderRouter(options: {
       if (!parsed.success) return res.status(400).json({ error: "invalid_input" });
 
       try {
-        const scope = await scopes.resolve(req.staffAuth!);
+        const scope = await scopes.resolve(teamAuth(req.staffAuth!));
         let staffIds: string[];
 
         if (parsed.data.view === "person") {
@@ -225,7 +230,7 @@ export function createSalesLeaderRouter(options: {
           if (parsed.data.salespersonId === req.staffAuth!.staffId) {
             return res.status(403).json({ error: "self_team_member_forbidden" });
           }
-          const narrowed = await scopes.resolveFor(req.staffAuth!, parsed.data.salespersonId);
+          const narrowed = await scopes.resolveFor(teamAuth(req.staffAuth!), parsed.data.salespersonId);
           staffIds = (narrowed.staffIds ?? [parsed.data.salespersonId])
             .filter((staffId) => staffId !== req.staffAuth!.staffId);
         } else if (parsed.data.view === "direct") {

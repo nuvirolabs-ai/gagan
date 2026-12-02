@@ -89,7 +89,7 @@ export async function prepareCompanyOrder(
     const unitDiscount = line.unitDiscount ?? (basis.gt(0) ? new Prisma.Decimal(line.discount).div(basis).toFixed(2) : "0");
     return { ...line, unitDiscount, entity, cases: quantities.get(item.id) ?? item.qtyOrdered };
   });
-  const next = { ...calculateCommercialQuote({ lines, freight: accepted.freight ?? undefined }), routing };
+  const next = { ...accepted, ...calculateCommercialQuote({ lines, freight: accepted.freight ?? undefined }), routing };
   const stored = order.commercialSnapshot as Prisma.JsonObject;
   if (stored.coupon || (!quantityChanged && !new Prisma.Decimal(next.total).eq(order.orderTotal))) {
     throw new CompanySalesOrderError("company_invoice_discount_review_required");

@@ -8,7 +8,7 @@ import { normalizeIndianPhone } from "../identity/otpService";
 import { encryptPii, maskAadhaar } from "../../platform/security/pii";
 import { CommercialStatusCode } from "@prisma/client";
 import { recordCommercialStatusEvent } from "../commercialStatus/statusService";
-import { createOrderForRetailer, type OrderLineInput } from "../../lib/orders";
+import { createOrderForRetailer, type CreateOrderOptions, type OrderLineInput } from "../../lib/orders";
 import { catalogueImageState, catalogueOrderingState } from "../catalog/catalogueVisibility";
 import { quoteFor } from "../commercial/service";
 import {
@@ -878,6 +878,7 @@ export class RetailerProposalService {
     intentId: string;
     salespersonId: string;
     commercial?: { quoteId: string; revision: number };
+    delivery?: { dispatchDate?: string; transportName?: string; remarks?: string };
   }) {
     const intent = await this.prisma.retailerProposalOrderIntent.findFirst({
       where: { id: input.intentId, submittedByStaffId: input.salespersonId },
@@ -946,6 +947,8 @@ export class RetailerProposalService {
       }
     }
 
+    const deliveryArgs: [couponCode?: string, options?: CreateOrderOptions] =
+      input.delivery && Object.values(input.delivery).some(Boolean) ? [undefined, input.delivery] : [];
     const result = await this.createOfficialOrder(
       retailer.id,
       normalizeProposalDemand(intent.items)!,
@@ -954,6 +957,7 @@ export class RetailerProposalService {
       input.salespersonId,
       `retailer-proposal-intent:${intent.id}`,
       commercial,
+      ...deliveryArgs,
     );
     if (!result.ok) {
       if (result.body.error !== "manager_freight_confirmation_required") {

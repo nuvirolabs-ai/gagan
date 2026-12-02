@@ -115,17 +115,22 @@ export class HierarchyService {
    */
   async getManagerTeamRetailers(managerId: string): Promise<string[]> {
     const staffIds = await this.teamStaffIds(managerId);
-    const staff = await this.prisma.staffUser.findMany({
-      where: { id: { in: staffIds }, salesRepId: { not: null } },
-      select: { salesRepId: true },
-    });
-    const repIds = staff.map((row: any) => row.salesRepId).filter(Boolean) as string[];
+    const repIds = await this.salesRepIdsForStaff(staffIds);
     if (repIds.length === 0) return [];
     const retailers = await this.prisma.retailer.findMany({
       where: { salesRepId: { in: repIds } },
       select: { id: true },
     });
     return retailers.map((row: any) => row.id);
+  }
+
+  async salesRepIdsForStaff(staffIds: string[]): Promise<string[]> {
+    const staff = await this.prisma.staffUser.findMany({
+      where: { id: { in: staffIds }, salesRepId: { not: null } },
+      select: { salesRepId: true },
+    });
+    return staff.map((row: { salesRepId: string | null }) => row.salesRepId)
+      .filter((id: string | null): id is string => id !== null);
   }
 
   /** Every employee, shaped as an indented list for the org admin screen. */

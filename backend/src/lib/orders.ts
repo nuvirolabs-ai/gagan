@@ -26,6 +26,7 @@ export interface CreateOrderOptions {
   dispatchDate?: string | null;
   remarks?: string | null;
   transportName?: string | null;
+  allowedRetailerRepIds?: string[];
 }
 
 /** Canonical case quantities: one row per SKU, within the database Int range. */
@@ -160,6 +161,9 @@ export async function createOrderForRetailer(
     // tier/balance/credit state, not a snapshot fetched before another commit.
     const retailer = await tx.retailer.findUnique({ where: { id: retailerId } });
     if (!retailer) return { ok: false, status: 404, body: { error: "Retailer not found" } };
+    if (options?.allowedRetailerRepIds && !options.allowedRetailerRepIds.includes(retailer.salesRepId ?? "")) {
+      return { ok: false, status: 404, body: { error: "Retailer not found" } };
+    }
 
     if (idempotencyKey) {
       const replay = await replayExistingOrder(tx, retailerId, idempotencyKey, items, placedBy, placedByRepId);
@@ -172,6 +176,9 @@ export async function createOrderForRetailer(
     if (commercial) await tx.$queryRaw`SELECT "id" FROM "CommercialQuote" WHERE "id"=${commercial.quoteId} FOR UPDATE`;
     const quote = commercial ? await tx.commercialQuote.findFirst({where:{id:commercial.quoteId,retailerId}}) : null;
     const accepted = quote ? commercialSnapshot(quote.snapshot) : null;
+    if (accepted?.manualRateByStaffId && (placedBy !== "rep" || placedByStaffId !== accepted.manualRateByStaffId)) {
+      return {ok:false,status:409,body:{error:"quote_changed_or_expired"}};
+    }
     if (commercial && (!quote || !accepted || quote.acceptedAt || quote.expiresAt < new Date() || quote.revision !== commercial.revision)) return {ok:false,status:409,body:{error:"quote_changed_or_expired"}};
     if (accepted && JSON.stringify(normalizedLines(accepted.lines.map(l=>({variantId:l.variantId,qty:l.cases})))) !== JSON.stringify(items)) return {ok:false,status:409,body:{error:"quote_items_changed"}};
 
@@ -434,7 +441,7 @@ export async function createOrderForRetailer(
         ...(quote && accepted ? {commercialQuoteId:quote.id,commercialSnapshot:asJson(accepted)}:{}),
         placedBy,
         placedByRepId: placedBy === "rep" ? placedByRepId ?? null : null,
-        status: (!routing && placedBy === "rep" && effectiveDecision.result === "allowed") ? "confirmed" : "placed",
+        status: (!routing && !accepted?.manualRateByStaffId && placedBy === "rep" && effectiveDecision.result === "allowed") ? "confirmed" : "placed",
         orderTotal,
         items: { create: lineItems },
         expectedDeliveryAt: parsedDeliveryDate,

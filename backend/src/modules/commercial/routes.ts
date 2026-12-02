@@ -66,7 +66,7 @@ router.post("/admin/commercial/orders/:id/delivery-quote", requireAdmin, async (
 });
 
 router.post("/commercial/quotes",requireAuth,async(req:AuthedRequest,res)=>{
-  const body=z.object({items}).parse(req.body);
+  const body=z.object({items}).strict().parse(req.body);
   const [quote,schemePreview]=await Promise.all([
     quoteFor(req.retailerId!,body.items),
     previewDynamicSchemesForBasket(prisma,req.retailerId!,body.items),
@@ -80,29 +80,34 @@ router.post("/commercial/scheme-preview",requireAuth,async(req:AuthedRequest,res
 router.get("/commercial/quotes/:id",requireAuth,async(req:AuthedRequest,res)=>{
   res.set("Cache-Control", "no-store");
   const quote=await prisma.commercialQuote.findFirst({where:{id:req.params.id,retailerId:req.retailerId}});
-  if (!quote) return res.status(404).json({error:"quote_not_found"});
+  if (!quote || snapshot(quote.snapshot)?.manualRateByStaffId) return res.status(404).json({error:"quote_not_found"});
   const quoteLines=(snapshot(quote.snapshot)?.lines ?? []).map((l:any)=>({variantId:l.variantId,qty:Number(l.cases||0)})).filter((l:any)=>l.variantId && l.qty>0);
   const schemePreview=await previewDynamicSchemesForBasket(prisma,req.retailerId!,quoteLines);
   res.json({quote,schemePreview});
 });
 router.post("/rep/commercial/quotes",requireRep,async(req:RepRequest,res)=>{
-  const body=z.object({retailerId:z.string(),items}).parse(req.body);
-  if (!await assignedRetailer(req.repId!,body.retailerId)) return res.status(404).json({error:"retailer_not_found"});
+  const body=z.object({
+    retailerId:z.string(), items,
+    manualRates:z.array(z.object({variantId:z.string().min(1), rate:money})).min(1).max(200).optional(),
+  }).parse(req.body);
+  if (!await assignedRetailer(req,body.retailerId)) return res.status(404).json({error:"retailer_not_found"});
   const [quote,schemePreview]=await Promise.all([
-    quoteFor(body.retailerId,body.items),
+    quoteFor(body.retailerId,body.items,body.manualRates ? { staffId: req.staffId!, rates: body.manualRates } : undefined),
     previewDynamicSchemesForBasket(prisma,body.retailerId,body.items),
   ]);
   res.json({quote,schemePreview});
 });
 router.post("/rep/commercial/scheme-preview",requireRep,async(req:RepRequest,res)=>{
   const body=z.object({retailerId:z.string(),items}).parse(req.body);
-  if (!await assignedRetailer(req.repId!,body.retailerId)) return res.status(404).json({error:"retailer_not_found"});
+  if (!await assignedRetailer(req,body.retailerId)) return res.status(404).json({error:"retailer_not_found"});
   res.json({schemePreview:await previewDynamicSchemesForBasket(prisma,body.retailerId,body.items)});
 });
 router.get("/rep/commercial/quotes/:id",requireRep,async(req:RepRequest,res)=>{
   res.set("Cache-Control", "no-store");
   const quote=await prisma.commercialQuote.findUnique({where:{id:req.params.id}});
-  if (!quote || !await assignedRetailer(req.repId!,quote.retailerId)) return res.status(404).json({error:"quote_not_found"});
+  if (!quote || !await assignedRetailer(req,quote.retailerId)) return res.status(404).json({error:"quote_not_found"});
+  const rateOwner = snapshot(quote.snapshot)?.manualRateByStaffId;
+  if (rateOwner && rateOwner !== req.staffId) return res.status(404).json({error:"quote_not_found"});
   const quoteLines=(snapshot(quote.snapshot)?.lines ?? []).map((l:any)=>({variantId:l.variantId,qty:Number(l.cases||0)})).filter((l:any)=>l.variantId && l.qty>0);
   const schemePreview=await previewDynamicSchemesForBasket(prisma,quote.retailerId,quoteLines);
   res.json({quote,schemePreview});

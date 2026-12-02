@@ -86,7 +86,7 @@ function previewDetail(preview: any, retailerId: string) {
 export default function RepRetailerDetailScreen({ route, navigation }: any) {
   const insets = useSafeAreaInsets();
   const { retailerId } = route.params;
-  const { setActiveRetailer, staff } = useRep();
+  const { setActiveRetailer, staff, rep } = useRep();
   const { today } = useField();
   const cacheKey = `${staff?.id ?? ""}:${retailerId}`;
   const stored = detailCache.get(cacheKey);
@@ -343,6 +343,7 @@ export default function RepRetailerDetailScreen({ route, navigation }: any) {
   }
 
   const { retailer, credit, recentOrders, recentLedger, kyc, financialSummary } = data;
+  const personalOutlet = retailer.assignedToMe !== false;
   const reviewRequired = financialSummary?.reconciliationRequired === true;
   const kycApproved = retailer.lifecycle === "active" && (kyc?.status === "approved" || kyc?.legacyVerified === true);
   // Pilot phase: credit limit does not block order taking for approved stores
@@ -485,7 +486,7 @@ export default function RepRetailerDetailScreen({ route, navigation }: any) {
           </View>
         </View>
 
-        {activeVisitElsewhere ? (
+        {personalOutlet && (activeVisitElsewhere ? (
           <FocusCard tone="gold">
             <Text style={styles.visitEyebrow}>{t("visit.activeVisitElsewhere")}</Text>
             <Text style={styles.visitTime}>{activeVisitElsewhere.retailer?.name ?? t("retailer.title")}</Text>
@@ -565,7 +566,7 @@ export default function RepRetailerDetailScreen({ route, navigation }: any) {
               </View>
             </View>
           </View>
-        )}
+        ))}
 
         {baseline ? (
           <Surface>
@@ -623,7 +624,7 @@ export default function RepRetailerDetailScreen({ route, navigation }: any) {
           </Text>
         ) : null}
 
-        {criticalReady && kyc?.status !== "approved" ? (
+        {personalOutlet && criticalReady && kyc?.status !== "approved" ? (
           <Surface>
             <SectionHeader title={t("retailer.kycVerification")} />
             <Text style={styles.muted}>{kyc?.status ? `Case ${kyc.status.replace("_", " ")}` : t("kyc.title")}</Text>
@@ -634,7 +635,7 @@ export default function RepRetailerDetailScreen({ route, navigation }: any) {
           </Surface>
         ) : null}
 
-        {staff?.permissions.includes("survey.respond") ? (
+        {personalOutlet && staff?.permissions.includes("survey.respond") ? (
           <Surface level={1}>
             <SectionHeader title="Market survey" />
             <Text style={styles.muted}>Capture this store's current view while you are here.</Text>
@@ -645,7 +646,7 @@ export default function RepRetailerDetailScreen({ route, navigation }: any) {
           </Surface>
         ) : null}
 
-        {capabilities.canLogActivity ? (
+        {personalOutlet && capabilities.canLogActivity ? (
           <View>
             <SectionHeader
               title={t("customer.activityTimeline")}
@@ -691,7 +692,7 @@ export default function RepRetailerDetailScreen({ route, navigation }: any) {
           </View>
         ) : null}
 
-        {capabilities.canCompleteTasks ? (
+        {personalOutlet && capabilities.canCompleteTasks ? (
           <View>
             <View style={styles.historyHeader}>
               <Text style={styles.lineTitle}>{t("customer.marketingHistory")}</Text>
@@ -806,7 +807,7 @@ export default function RepRetailerDetailScreen({ route, navigation }: any) {
                 <View style={{ flex: 1 }}>
                   <Text style={styles.lineTitle}>
                     {formatOrderRef(o)}
-                    {o.placedBy === "rep" ? "  · by you" : ""}
+                    {rep && o.placedByRepId === rep.id ? "  · by you" : ""}
                   </Text>
                   <Text style={styles.muted}>
                     {new Date(o.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "short" })} · {o.items.length}{" "}
@@ -890,7 +891,7 @@ export default function RepRetailerDetailScreen({ route, navigation }: any) {
         />
       ) : null}
 
-      {!visiting && !activeVisitElsewhere ? (
+      {!personalOutlet || (!visiting && !activeVisitElsewhere) ? (
         <View style={[styles.bar, { paddingBottom: spacing.section + insets.bottom }]}>
           <PrimaryButton
             label={t("orders.place")}

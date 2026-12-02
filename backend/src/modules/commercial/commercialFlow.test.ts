@@ -44,6 +44,23 @@ async function deliver(o:any) {
  return createInvoiceForDelivery({orderId:o.id,idempotencyKey:randomUUID(),occurredAt:new Date(),lines:o.items.map((i:any)=>({orderItemId:i.id,deliveredCases:i.qtyOrdered}))});
 }
 describe("Wave 1B authoritative commercial lifecycle",()=>{
+ it("binds manual rates to the staff checkout and preserves the selected calendar date", async () => {
+   const items = [{ variantId: variants[0], qty: 2 }, { variantId: variants[1], qty: 2 }];
+   const priced = await quoteFor(retailer, items, { staffId: staff, rates: [{ variantId: variants[0], rate: "8750.50" }] });
+   expect(priced).not.toBeNull();
+   const quoteSnapshot = snapshot(priced!.snapshot)!;
+   expect(quoteSnapshot.manualRateByStaffId).toBe(staff);
+   expect(quoteSnapshot.lines.find(line => line.variantId === variants[0])).toMatchObject({ rate: "8750.50", rateBasis: "quintal" });
+   expect(Number(quoteSnapshot.lines.find(line => line.variantId === variants[1])?.rate)).toBe(2000);
+   const reference = { quoteId: priced!.id, revision: priced!.revision };
+   expect(await createOrderForRetailer(retailer, items, "retailer", undefined, undefined, randomUUID(), reference))
+     .toMatchObject({ ok: false, status: 409 });
+   expect(await createOrderForRetailer(retailer, items, "rep", undefined, randomUUID(), randomUUID(), reference))
+     .toMatchObject({ ok: false, status: 409 });
+   const dispatchDate = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
+   const created = await createOrderForRetailer(retailer, items, "rep", undefined, staff, randomUUID(), reference, undefined, { dispatchDate });
+   expect(created).toMatchObject({ ok: true, order: { status: "placed", expectedDeliveryAt: new Date(dispatchDate) } });
+ });
  it("uses the explicit Jain/Padam routing plan before the existing quote calculator",async()=>{
   await prisma.retailer.update({where:{id:retailer},data:{deliveryCity:"Bhopal"}});
   await prisma.variant.update({where:{id:variants[0]},data:{sellingEntity:null,routingClass:"LAXMI_TOOR",routingBagEquivalent:null}});

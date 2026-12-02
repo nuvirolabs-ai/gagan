@@ -16,6 +16,7 @@ import {
   ErrorState,
   MetricStrip,
   ProgressRow,
+  SecondaryButton,
   SectionHeader,
   StatusChip,
   Surface,
@@ -149,6 +150,8 @@ export default function TeamPerformanceScreen({ navigation }: any) {
       >
         {failed ? <ErrorState title={t("team.error")} actionLabel={t("team.refresh")} onAction={() => void refresh()} /> : null}
         {dateLabel ? <Text style={styles.period}>{dateLabel}</Text> : null}
+        <SecondaryButton label="Team retailers, orders and feedback" icon="people-outline"
+          onPress={() => navigation.navigate("TeamOperations")} />
 
         <Surface>
           <SectionHeader title={t("team.target")} />

@@ -79,7 +79,7 @@ beforeAll(async () => {
     data: {
       id: ids.manager,
       name: "Perf Manager",
-      phone: `78${digits}`,
+      phone: `79${digits}`,
       email: `perf-m-${run}@test.invalid`,
       salesRepId: ids.repManager,
       roles: { create: [{ roleId: managerRole.id }, { roleId: salespersonRole.id }] },
@@ -440,6 +440,32 @@ describe("a salesperson sees only their own book", () => {
     expect(staffView.status).toBe(200);
     expect(staffView.body.members.map((member: any) => member.salespersonId)).toEqual([ids.staffA]);
     expect(staffView.body.team.salespeople).toBe(1);
+  });
+
+  it("shows service issues and retailer feedback within the team and scopes the selling catalog", async () => {
+    const authorization = `Bearer ${managerToken}`;
+    const [issue, otherIssue] = await Promise.all([
+      prisma.serviceIssue.create({ data: { retailerId: ids.retailerA1, raisedByStaffId: ids.staffA, type: "other", description: "Team test issue" } }),
+      prisma.serviceIssue.create({ data: { retailerId: ids.retailerB1, raisedByStaffId: ids.staffB, type: "other", description: "Other team test issue" } }),
+    ]);
+    const feedback = await Promise.all([
+      prisma.salespersonFeedback.create({ data: { retailerId: ids.retailerA1, salesRepId: ids.repA, clientReference: randomUUID(), description: "Team test feedback" } }),
+      prisma.salespersonFeedback.create({ data: { retailerId: ids.retailerB1, salesRepId: ids.repB, clientReference: randomUUID(), description: "Other team test feedback" } }),
+    ]);
+    try {
+      const result = await request(app).get("/rep/team/operations").set("Authorization", authorization).expect(200);
+      expect(result.body.retailers.map((row: { id: string }) => row.id).sort()).toEqual(
+        [ids.retailerManager, ids.retailerA1, ids.retailerA2].sort()
+      );
+      expect(result.body.issues.map((row: { id: string }) => row.id)).toEqual([issue.id]);
+      expect(result.body.feedback.map((row: { id: string }) => row.id)).toEqual([feedback[0].id]);
+      await request(app).get("/rep/team/operations").set("Authorization", `Bearer ${tokenA}`).expect(403);
+      await request(app).get(`/rep/retailers/${ids.retailerA1}/catalog`).set("Authorization", authorization).expect(200);
+      await request(app).get(`/rep/retailers/${ids.retailerB1}/catalog`).set("Authorization", authorization).expect(404);
+    } finally {
+      await prisma.salespersonFeedback.deleteMany({ where: { id: { in: feedback.map(row => row.id) } } });
+      await prisma.serviceIssue.deleteMany({ where: { id: { in: [issue.id, otherIssue.id] } } });
+    }
   });
 
   it("keeps a leader's personal sales separate from their reporting team's performance", async () => {

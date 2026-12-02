@@ -29,6 +29,9 @@ export function staffWorkspaceState(identity: StaffWorkspaceIdentity): {
   const salesperson = identity.roles.includes("salesperson");
   const manager = identity.roles.includes("field_manager");
   if (!salesperson && !manager) {
+    if (identity.roles.includes("sales_coordinator") && identity.permissions.includes(Permissions.PERFORMANCE_VIEW_TEAM)) {
+      return { canEnterApp: true, canUseSalesWorkspace: false, workspaceMode: "manager_only", setupCode: null };
+    }
     return { canEnterApp: true, canUseSalesWorkspace: false, workspaceMode: "access_only", setupCode: null };
   }
   if (salesperson) {

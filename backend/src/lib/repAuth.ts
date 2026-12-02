@@ -4,11 +4,14 @@ import { Permissions } from "../modules/identity/roleCatalog";
 import { SessionError } from "../modules/identity/sessionService";
 import { lazyIdentitySessionService } from "../modules/identity/sessionRuntime";
 import { staffWorkspaceState } from "../modules/identity/staffAppAccess";
+import { hierarchyService } from "../modules/org/hierarchyService";
 
 export interface RepRequest extends Request {
   repId?: string;
   staffId?: string;
   permissions?: string[];
+  teamOrdering?: boolean;
+  scopedRepIds?: Promise<string[]>;
 }
 
 export async function requireRep(req: RepRequest, res: Response, next: NextFunction) {
@@ -56,6 +59,7 @@ export async function requireRep(req: RepRequest, res: Response, next: NextFunct
     req.staffId = staff.id;
     req.repId = staff.salesRepId;
     req.permissions = claims.permissions;
+    req.teamOrdering = access?.workspaceMode === "sales_leader";
     next();
   } catch (error) {
     if (error instanceof SessionError) {
@@ -66,12 +70,17 @@ export async function requireRep(req: RepRequest, res: Response, next: NextFunct
 }
 
 /**
- * A rep may only touch retailers assigned to them. Returns the retailer, or
- * null if it doesn't exist or belongs to another rep — callers must treat both
- * the same so this can't be used to probe for retailers.
+ * A salesperson works with their own assignments. An authorized sales leader
+ * can also order for a retailer assigned to someone in their reporting tree.
  */
-export async function assignedRetailer(repId: string, retailerId: string) {
-  return prisma.retailer.findFirst({ where: { id: retailerId, salesRepId: repId } });
+export function scopedSalesRepIds(req: RepRequest): Promise<string[]> {
+  return req.scopedRepIds ??= req.teamOrdering
+    ? hierarchyService.teamStaffIds(req.staffId!).then(staffIds => hierarchyService.salesRepIdsForStaff(staffIds))
+    : Promise.resolve([req.repId!]);
+}
+
+export async function assignedRetailer(req: RepRequest, retailerId: string) {
+  return prisma.retailer.findFirst({ where: { id: retailerId, salesRepId: { in: await scopedSalesRepIds(req) } } });
 }
 
 

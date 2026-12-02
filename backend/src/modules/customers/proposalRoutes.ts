@@ -295,6 +295,9 @@ export function createRetailerProposalRouter(options: {
     asyncRoute(async (req: StaffAuthedRequest, res, next) => {
       const parsed = z.object({
         commercial: z.object({ quoteId: z.string().min(1), revision: z.number().int().positive() }).optional(),
+        dispatchDate: z.string().trim().optional(),
+        transportName: z.string().trim().max(100).optional(),
+        remarks: z.string().trim().max(500).optional(),
       }).safeParse(req.body ?? {});
       if (!parsed.success) return res.status(400).json({ error: "invalid_order_conversion", details: parsed.error.flatten() });
       try {
@@ -302,6 +305,7 @@ export function createRetailerProposalRouter(options: {
           intentId: req.params.id,
           salespersonId: req.staffAuth!.staffId,
           commercial: parsed.data.commercial,
+          delivery: { dispatchDate: parsed.data.dispatchDate, transportName: parsed.data.transportName, remarks: parsed.data.remarks },
         });
         res.status(201).json({
           order: result.order,

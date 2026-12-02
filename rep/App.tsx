@@ -32,6 +32,7 @@ import VisitScreen from "./src/screens/VisitScreen";
 import CustomerMapScreen from "./src/screens/CustomerMapScreen";
 import MyActivityScreen from "./src/screens/MyActivityScreen";
 import TeamPerformanceScreen from "./src/screens/TeamPerformanceScreen";
+import TeamOperationsScreen from "./src/screens/TeamOperationsScreen";
 import ExpensesScreen from "./src/screens/ExpensesScreen";
 import IssuesScreen from "./src/screens/IssuesScreen";
 import IssueDetailScreen from "./src/screens/IssueDetailScreen";
@@ -227,6 +228,9 @@ function RootNavigator() {
             component={TeamMemberDetailScreen}
             options={{ title: t("team.members"), headerBackTitle: t("team.title") }}
           />
+          {capabilities.canViewTeamPerformance ? (
+            <Stack.Screen name="TeamOperations" component={TeamOperationsScreen} options={{ title: "Team activity" }} />
+          ) : null}
           <Stack.Screen
             name="AddRetailer"
             component={AddRetailerScreen}

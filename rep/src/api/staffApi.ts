@@ -72,7 +72,9 @@ export function createStaffApi(request: ApiRequest, store: SessionStore) {
     createRecoveryPromise: (caseId: string, body: unknown) => post(`/rep/recovery/${caseId}/promises`, body),
     setRecoveryPromiseStatus: (promiseId: string, status: "kept" | "missed") => post(`/rep/recovery/promises/${promiseId}/status`, { status }),
     catalogFor: (id: string) => request(`/rep/retailers/${id}/catalog`),
-    commercialQuote: (retailerId:string,items:{variantId:string;qty:number}[]) => post("/rep/commercial/quotes",{retailerId,items}),
+    commercialQuote: (retailerId: string, items: { variantId: string; qty: number }[],
+      manualRates?: { variantId: string; rate: string }[]) =>
+      post("/rep/commercial/quotes", { retailerId, items, ...(manualRates?.length ? { manualRates } : {}) }),
     schemePreview: (retailerId:string,items:{variantId:string;qty:number}[]) => post("/rep/commercial/scheme-preview",{retailerId,items}),
     refreshCommercialQuote: (id:string) => request(`/rep/commercial/quotes/${id}`),
     createOrder: (
@@ -250,6 +252,8 @@ export function createStaffApi(request: ApiRequest, store: SessionStore) {
     /* ------------------------ performance and intelligence ----------------------- */
 
     salesLeader: (staffId?: string) => request(`/rep/sales-leader${staffId ? `?salespersonId=${encodeURIComponent(staffId)}` : ""}`),
+    teamOperations: (feedbackCursor?: string) =>
+      request(`/rep/team/operations${feedbackCursor ? `?feedbackCursor=${encodeURIComponent(feedbackCursor)}` : ""}`),
     targets: () => request("/rep/performance/targets"),
     ranking: () => request("/rep/performance/ranking"),
     achievements: () => request("/rep/performance/achievements"),
@@ -280,8 +284,9 @@ export function createStaffApi(request: ApiRequest, store: SessionStore) {
         body: JSON.stringify({ items }),
       }),
     proposalOrderIntent: (id: string) => request(`/rep/retailer-proposal-order-intents/${id}`),
-    convertProposalOrderIntent: (id: string, commercial?: { quoteId: string; revision: number }) =>
-      post(`/rep/retailer-proposal-order-intents/${id}/convert`, commercial ? { commercial } : {}),
+    convertProposalOrderIntent: (id: string, commercial?: { quoteId: string; revision: number },
+      delivery?: { dispatchDate?: string; transportName?: string; remarks?: string }) =>
+      post(`/rep/retailer-proposal-order-intents/${id}/convert`, { ...delivery, ...(commercial ? { commercial } : {}) }),
     proposeRetailer: (body: {
       businessName: string;
       groupName: string;

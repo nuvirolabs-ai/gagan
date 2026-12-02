@@ -350,7 +350,7 @@ export default function OrderDetailScreen({ route, navigation }: any) {
               </View>
             ) : null}
           </Surface>
-        ) : isSameDay(order.createdAt) && (order.status === "placed" || order.status === "confirmed") ? (
+        ) : order.canManageCancellation !== false && isSameDay(order.createdAt) && (order.status === "placed" || order.status === "confirmed") ? (
           <Surface style={{ borderColor: "#fecaca", backgroundColor: "#fff5f5" }}>
             <SectionHeader title="Order Cancellation" />
             <Text style={{ fontSize: 13, color: colors.inkMuted, marginBottom: spacing.md, lineHeight: 18 }}>
@@ -399,7 +399,7 @@ export default function OrderDetailScreen({ route, navigation }: any) {
               </Text>
             </Pressable>
           </Surface>
-        ) : isSameDay(order.createdAt) && (order.status === "packed" || order.status === "out_for_delivery") ? (
+        ) : order.canManageCancellation !== false && isSameDay(order.createdAt) && (order.status === "packed" || order.status === "out_for_delivery") ? (
           <Surface style={{ borderColor: "#fed7aa", backgroundColor: "#fffaf5" }}>
             <SectionHeader title="Request Order Cancellation" />
             <Text style={{ fontSize: 13, color: colors.inkMuted, marginBottom: spacing.md, lineHeight: 18 }}>

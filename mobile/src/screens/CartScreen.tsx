@@ -1,3 +1,5 @@
+import { DateField } from "../components/DateField";
+import { localDayKey } from "../dateOnly";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import CommercialBreakdown from "../components/CommercialBreakdown";
 import {
@@ -41,7 +43,7 @@ export default function CartScreen({ navigation }: any) {
   const [appliedCoupon, setAppliedCoupon] = useState<CouponDefinition | null>(null);
   const [couponDiscount, setCouponDiscount] = useState(0);
   const [couponError, setCouponError] = useState("");
-  const [dispatchDateOption, setDispatchDateOption] = useState<"any" | "today" | "tomorrow" | "in_2_days" | "in_3_days">("any");
+  const [dispatchDate, setDispatchDate] = useState("");
   const [transportName, setTransportName] = useState("");
   const [remarks, setRemarks] = useState("");
   const quoteRef=useRef<any>(null);
@@ -49,14 +51,6 @@ export default function CartScreen({ navigation }: any) {
   const appState=useRef<AppStateStatus>(AppState.currentState);
   const basket=JSON.stringify(lines.map(l=>({variantId:l.variantId,qty:l.qty})));
 
-  const getSelectedDispatchDate = () => {
-    if (dispatchDateOption === "any") return null;
-    const d = new Date();
-    if (dispatchDateOption === "tomorrow") d.setDate(d.getDate() + 1);
-    else if (dispatchDateOption === "in_2_days") d.setDate(d.getDate() + 2);
-    else if (dispatchDateOption === "in_3_days") d.setDate(d.getDate() + 3);
-    return d.toISOString();
-  };
 
   const applyQuote=useCallback((nextQuote:any)=>{
     quoteRef.current=nextQuote;
@@ -259,7 +253,7 @@ export default function CartScreen({ navigation }: any) {
         quote ? {quoteId:quote.id,revision:quote.revision}:undefined,
         canApplyCoupon ? appliedCoupon?.code : undefined,
         {
-          dispatchDate: getSelectedDispatchDate(),
+          dispatchDate: dispatchDate || null,
           transportName: transportName.trim() || null,
           remarks: remarks.trim() || null,
         }
@@ -477,30 +471,13 @@ export default function CartScreen({ navigation }: any) {
 
           {/* Point 2: Dispatch Date */}
           <View style={styles.inputGroup}>
-            <Text style={styles.inputLabel}>📅 Preferred Dispatch / Delivery Date</Text>
-            <Text style={styles.inputHint}>
-              Select a delivery date. If no date is selected, the order can be delivered at any time (same day eligible).
-            </Text>
-            <View style={styles.chipsRow}>
-              {[
-                { key: "any", label: "Any time (Same day)" },
-                { key: "today", label: "Today" },
-                { key: "tomorrow", label: "Tomorrow" },
-                { key: "in_2_days", label: "In 2 Days" },
-                { key: "in_3_days", label: "In 3 Days" },
-              ].map((opt) => (
-                <TouchableOpacity
-                  key={opt.key}
-                  style={[styles.chip, dispatchDateOption === opt.key && styles.chipActive]}
-                  onPress={() => setDispatchDateOption(opt.key as any)}
-                  disabled={placing}
-                >
-                  <Text style={[styles.chipText, dispatchDateOption === opt.key && styles.chipTextActive]}>
-                    {opt.label}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
+            <DateField label="Preferred delivery date" value={dispatchDate}
+              onChange={setDispatchDate} minDate={localDayKey()} disabled={placing} />
+            {dispatchDate ? (
+              <TouchableOpacity accessibilityRole="button" disabled={placing} onPress={() => setDispatchDate("")} style={styles.clearDeliveryDate}>
+                <Text style={styles.chipText}>Clear date</Text>
+              </TouchableOpacity>
+            ) : <Text style={styles.inputHint}>Any time, including today</Text>}
           </View>
 
           {/* Point 4: Transport Name */}
@@ -886,21 +863,8 @@ const styles = StyleSheet.create({
   inputGroup: { gap: 4 },
   inputLabel: { color: colors.ink, fontSize: 12.5, fontWeight: "700" },
   inputHint: { color: colors.inkMuted, fontSize: 11, lineHeight: 15 },
-  chipsRow: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 4 },
-  chip: {
-    paddingHorizontal: 11,
-    paddingVertical: 6,
-    borderRadius: radius.sm,
-    backgroundColor: colors.surfaceAlt,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  chipActive: {
-    backgroundColor: colors.green,
-    borderColor: colors.green,
-  },
+  clearDeliveryDate: { alignSelf: "flex-start", paddingVertical: 8 },
   chipText: { fontSize: 11.5, fontWeight: "600", color: colors.ink },
-  chipTextActive: { color: colors.onDark, fontWeight: "700" },
   textInput: {
     minHeight: 40,
     backgroundColor: colors.surfaceAlt,

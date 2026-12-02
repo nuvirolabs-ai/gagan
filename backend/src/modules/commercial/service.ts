@@ -6,6 +6,7 @@ import { attributeInvoiceOutstanding } from "../finance/entityAttribution";
 
 export type CommercialSnapshot = ReturnType<typeof calculateCommercialQuote> & {
   routing?: SalesOrderRoutingPlan & { deliveryAddress?: string };
+  manualRateByStaffId?: string;
 };
 export class CommercialError extends Error { constructor(public code: string, public status = 409, public details?: unknown) { super(code); } }
 export const asJson = (value: unknown) => JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
@@ -89,8 +90,17 @@ export function commercialRouting(
   }
 }
 
-export async function quoteFor(retailerId: string, input: {variantId:string;qty:number}[]) {
+export async function quoteFor(
+  retailerId: string,
+  input: { variantId: string; qty: number }[],
+  manual?: { staffId: string; rates: { variantId: string; rate: string }[] },
+) {
   const items = normalizedLines(input);
+  const manualRates = new Map(manual?.rates.map(({ variantId, rate }) => [variantId, rate]));
+  if (manualRates.size !== (manual?.rates.length ?? 0) || [...manualRates].some(([id, rate]) =>
+    !items.some(item => item.variantId === id) || !/^\d+(\.\d{1,2})?$/.test(rate) || Number(rate) <= 0 || Number(rate) > 9999999999.99)) {
+    throw new CommercialError("invalid_manual_rate", 400);
+  }
   return prisma.$transaction(async tx => {
     const retailer = await tx.retailer.findUniqueOrThrow({where:{id:retailerId}});
     const ids = items.map(i=>i.variantId);
@@ -105,7 +115,10 @@ export async function quoteFor(retailerId: string, input: {variantId:string;qty:
     ]);
     if (variants.length !== ids.length) throw new CommercialError("catalog_item_not_orderable",409);
     const routing = commercialRouting(retailer, items, variants);
-    if (variants.every(v=>v.sellingEntity === null) && !routing) return null;
+    if (variants.every(v=>v.sellingEntity === null) && !routing) {
+      if (manualRates.size) throw new CommercialError("manual_rate_requires_commercial_setup");
+      return null;
+    }
     const routedEntity = new Map(routing?.lines.map(line => [line.variantId, line.entity]));
     const draftsMap = new Map((drafts || []).map(d => {
       const val = (d.values as any) || {};
@@ -123,10 +136,11 @@ export async function quoteFor(retailerId: string, input: {variantId:string;qty:
       if (!price) throw new CommercialError("sku_price_required", 409, { variantId: v.id, productName: v.product.name });
       const baseRate = Number(price.price);
       const rateBasis = (price.rateBasis ?? v.listRateBasis ?? "case") as "case" | "quintal";
+      const manualRate = manualRates.get(v.id);
       const draft = draftsMap.get(v.id);
       let effectiveRate = baseRate;
       let unitDiscount = 0;
-      if (!override && draft && draft.discount > 0) {
+      if (!manualRate && !override && draft && draft.discount > 0) {
         if (draft.discountType === "percent") {
           const pct = Math.min(100, Math.max(0, draft.discount));
           effectiveRate = Math.round((baseRate * (1 - pct / 100)) * 100) / 100;
@@ -139,13 +153,27 @@ export async function quoteFor(retailerId: string, input: {variantId:string;qty:
       return {variantId:v.id, productName:v.product.name, pack:`${v.unitSize} × ${v.unitsPerCase}`, itemCode:v.product.sapMaterialId,
         entity:selectedEntity as CommercialQuoteLine["entity"], cases:item.qty,
         caseWeightKg:v.unitWeightKg.mul(v.unitsPerCase).toString(),
-        rate:unitDiscount > 0 ? effectiveRate.toFixed(2) : price.price.toString(),
+        rate:manualRate ?? (unitDiscount > 0 ? effectiveRate.toFixed(2) : price.price.toString()),
         rateBasis,gstPercent:v.gstPercent?.toString() ?? null,
         discount: unitDiscount > 0 ? unitDiscount.toFixed(2) : undefined};
     });
     const commercial = calculateCommercialQuote({lines});
-    const commercialSnapshot: CommercialSnapshot = routing ? { ...commercial, routing } : commercial;
-    return tx.commercialQuote.create({data:{retailerId,snapshot:asJson(commercialSnapshot),expiresAt:new Date(Date.now()+30*60_000)}});
+    const commercialSnapshot: CommercialSnapshot = {
+      ...commercial,
+      ...(routing ? { routing } : {}),
+      ...(manual && manualRates.size ? { manualRateByStaffId: manual.staffId } : {}),
+    };
+    const quote = await tx.commercialQuote.create({data:{retailerId,snapshot:asJson(commercialSnapshot),expiresAt:new Date(Date.now()+30*60_000)}});
+    if (manual && manualRates.size) {
+      await tx.auditEvent.create({
+        data: {
+          actorStaffId: manual.staffId, action: "commercial.manual_rates_quoted",
+          subjectType: "commercial_quote", subjectId: quote.id,
+          metadata: asJson({ retailerId, rates: manual.rates }),
+        },
+      });
+    }
+    return quote;
   },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
 }
 
@@ -157,7 +185,7 @@ export async function setFreight(id:string, revision:number, freight:ManagerFrei
     if (quote.acceptedAt || quote.revision!==revision || quote.expiresAt < new Date()) throw new CommercialError("quote_changed_or_expired");
     const current = snapshot(quote.snapshot)!;
     const next = calculateCommercialQuote({lines:current.lines,freight});
-    const nextSnapshot: CommercialSnapshot = current.routing ? { ...next, routing: current.routing } : next;
+    const nextSnapshot: CommercialSnapshot = { ...current, ...next };
     const result = await tx.commercialQuote.update({where:{id},data:{snapshot:asJson(nextSnapshot),revision:{increment:1},freightConfirmedByStaffId:actorStaffId}});
     await tx.auditEvent.create({data:{actorStaffId,action:"commercial.freight_confirmed",subjectType:"commercial_quote",subjectId:id,metadata:asJson({revision:result.revision,freight:nextSnapshot.freight})}});
     return result;

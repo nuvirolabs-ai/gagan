@@ -60,7 +60,7 @@ router.get("/rep/commercial-status/orders/:id", requireRep, async (req: RepReque
 
 router.get("/rep/commercial-status/retailers/:id", requireRep, async (req: RepRequest, res) => {
   if (!denyUnless(req, res, Permissions.COMMERCIAL_STATUS_VIEW)) return;
-  if (!await assignedRetailer(req.repId!, req.params.id)) return res.status(404).json({ error: "retailer_not_found" });
+  if (!await assignedRetailer(req, req.params.id)) return res.status(404).json({ error: "retailer_not_found" });
   try {
     res.json({ status: await internalStatusForRetailer(req.params.id) });
   } catch (error) {
@@ -73,7 +73,7 @@ router.post("/rep/commercial-status/quotes/:id/rate-approval", requireRep, async
   const body = z.object({ reason: z.string().trim().max(500).optional(), reference: z.string().trim().max(200).optional() }).safeParse(req.body);
   if (!body.success) return res.status(400).json({ error: "invalid_commercial_status_input", details: body.error.flatten() });
   const quote = await prisma.commercialQuote.findUnique({ where: { id: req.params.id }, select: { retailerId: true } });
-  if (!quote || !await assignedRetailer(req.repId!, quote.retailerId)) return res.status(404).json({ error: "commercial_quote_not_found" });
+  if (!quote || !await assignedRetailer(req, quote.retailerId)) return res.status(404).json({ error: "commercial_quote_not_found" });
   try {
     const event = await requestRateApproval({ quoteId: req.params.id, retailerId: quote.retailerId, actorStaffId: req.staffId!, ...body.data });
     res.status(201).json({ event: { ...event, label: statusLabel(event.code) } });

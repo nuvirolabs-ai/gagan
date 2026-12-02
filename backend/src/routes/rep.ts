@@ -7,7 +7,7 @@ import { catalogueImageState, catalogueOrderingState, catalogueStatusWhere, reta
 import { financialLedgerFor } from "../modules/finance/financialQueries";
 import { financialSummaryFor } from "../modules/finance/financialSummary";
 import { DEFAULT_WAREHOUSE_CODE, INVENTORY_STALE_AFTER_MS, selectInventorySnapshot } from "../modules/inventory/inventoryService";
-import { requireRep, assignedRetailer, RepRequest } from "../lib/repAuth";
+import { requireRep, assignedRetailer, scopedSalesRepIds, RepRequest } from "../lib/repAuth";
 import { createOrderForRetailer } from "../lib/orders";
 import { createRateLimiter } from "../platform/http/rateLimit";
 import { normalizeIndianPhone } from "../modules/identity/otpService";
@@ -28,6 +28,11 @@ import { Msg91Error, verifyMsg91AccessToken } from "../modules/identity/msg91Ser
 import { Permissions } from "../modules/identity/roleCatalog";
 import { calendarDateInZone } from "../modules/founder/period";
 import { orderBillingView, orderInvoiceDetailSelect, orderInvoiceOrderBy, orderInvoiceSummarySelect } from "../modules/invoicing/orderBillingView";
+import { requirePermission } from "../modules/identity/permissions";
+import { hierarchyService } from "../modules/org/hierarchyService";
+import { defaultIssueService } from "../modules/field/issueService";
+import { defaultSalespersonFeedbackService } from "../modules/feedback/salespersonFeedbackService";
+import { FieldServiceError } from "../modules/field/attendanceService";
 
 const router = Router();
 const maxLedgerSequence = 9_223_372_036_854_775_807n;
@@ -428,6 +433,36 @@ router.post("/auth/msg91", (req, res) => {
 
 const requireStaffSession = createRequireSession("staff", lazyIdentitySessionService);
 
+router.get("/team/operations", requireStaffSession, requirePermission(Permissions.PERFORMANCE_VIEW_TEAM),
+  async (req: IdentityAuthedRequest, res) => {
+    const cursor = z.string().max(512).optional().safeParse(req.query.feedbackCursor);
+    if (!cursor.success) return res.status(400).json({ error: "invalid_feedback_cursor" });
+    const staffIds = await hierarchyService.teamStaffIds(req.staffAuth!.staffId);
+    const repIds = await hierarchyService.salesRepIdsForStaff(staffIds);
+    try {
+      const [retailers, orders, issues, feedback] = await Promise.all([
+        prisma.retailer.findMany({
+          where: { salesRepId: { in: repIds } },
+          select: { id: true, name: true, shopAddress: true, deliveryCity: true, salesRep: { select: { name: true } } },
+          orderBy: [{ name: "asc" }, { id: "asc" }],
+        }),
+        prisma.order.findMany({
+          where: { OR: [{ placedByRepId: { in: repIds } }, { retailer: { salesRepId: { in: repIds } } }] },
+          select: { id: true, orderNo: true, status: true, orderTotal: true, createdAt: true, retailer: { select: { name: true } } },
+          orderBy: { createdAt: "desc" },
+          take: 100,
+        }),
+        defaultIssueService.list({ scopeStaffIds: staffIds }),
+        defaultSalespersonFeedbackService.forAdmin(staffIds, cursor.data),
+      ]);
+      res.json({ retailers, orders, issues, ...feedback });
+    } catch (error) {
+      if (error instanceof FieldServiceError) return res.status(error.status).json({ error: error.code });
+      throw error;
+    }
+  }
+);
+
 router.get("/me", requireStaffSession, async (req: IdentityAuthedRequest, res) => {
   const staff = await prisma.staffUser.findUnique({
     where: { id: req.identityAuth!.subjectId },
@@ -459,7 +494,7 @@ router.get("/me", requireStaffSession, async (req: IdentityAuthedRequest, res) =
 
 router.get("/retailers", requireRep, async (req: RepRequest, res) => {
   const retailers = await prisma.retailer.findMany({
-    where: { salesRepId: req.repId },
+    where: { salesRepId: { in: await scopedSalesRepIds(req) } },
     include: { tier: true, location: true },
     orderBy: { name: "asc" },
   });
@@ -543,9 +578,9 @@ router.get("/retailers", requireRep, async (req: RepRequest, res) => {
 
 router.get("/retailers/:id/summary", requireRep, async (req: RepRequest, res) => {
   const retailer = await prisma.retailer.findFirst({
-    where: { id: req.params.id, salesRepId: req.repId },
+    where: { id: req.params.id, salesRepId: { in: await scopedSalesRepIds(req) } },
     select: {
-      id: true, name: true, phone: true, shopAddress: true, status: true,
+      id: true, name: true, phone: true, shopAddress: true, status: true, salesRepId: true,
       internalSegment: true, creditLimit: true, currentBalance: true, overdueAmount: true,
       tier: { select: { name: true } },
       location: true,
@@ -564,7 +599,7 @@ router.get("/retailers/:id/summary", requireRep, async (req: RepRequest, res) =>
     retailer: {
       id: retailer.id, name: retailer.name, phone: retailer.phone,
       shopAddress: retailer.shopAddress, tier: retailer.tier.name,
-      internalSegment: retailer.internalSegment, lifecycle: retailer.status,
+      internalSegment: retailer.internalSegment, lifecycle: retailer.status, assignedToMe: retailer.salesRepId === req.repId,
     },
     location: retailer.location ? {
       status: retailer.location.status,
@@ -590,7 +625,7 @@ router.get("/retailers/:id/summary", requireRep, async (req: RepRequest, res) =>
 });
 
 router.get("/retailers/:id/visits", requireRep, async (req: RepRequest, res) => {
-  const retailer = await assignedRetailer(req.repId!, req.params.id);
+  const retailer = await assignedRetailer(req, req.params.id);
   if (!retailer) return res.status(404).json({ error: "Retailer not found" });
   const [visits, activeVisitElsewhere] = await Promise.all([
     prisma.salesVisit.findMany({
@@ -607,7 +642,7 @@ router.get("/retailers/:id/visits", requireRep, async (req: RepRequest, res) => 
 });
 
 router.get("/retailers/:id", requireRep, async (req: RepRequest, res) => {
-  const retailer = await assignedRetailer(req.repId!, req.params.id);
+  const retailer = await assignedRetailer(req, req.params.id);
   if (!retailer) return res.status(404).json({ error: "Retailer not found" });
 
   const [tier, orders, entries, kycCase, creditProfile, financialSummary, location] = await Promise.all([
@@ -649,6 +684,7 @@ router.get("/retailers/:id", requireRep, async (req: RepRequest, res) => {
       tier: tier?.name ?? "—",
       internalSegment: retailer.internalSegment,
       lifecycle: retailer.status,
+      assignedToMe: retailer.salesRepId === req.repId,
     },
     location: location ? {
       status: location.status,
@@ -671,7 +707,7 @@ router.get("/retailers/:id", requireRep, async (req: RepRequest, res) => {
 });
 
 router.get("/retailers/:id/ledger", requireRep, async (req: RepRequest, res) => {
-  const retailer = await assignedRetailer(req.repId!, req.params.id);
+  const retailer = await assignedRetailer(req, req.params.id);
   if (!retailer) return res.status(404).json({ error: "Retailer not found" });
 
   const parsed = retailerLedgerQuerySchema.safeParse(req.query);
@@ -698,7 +734,7 @@ router.get("/retailers/:id/ledger", requireRep, async (req: RepRequest, res) => 
 
 /** Catalog priced for the selected retailer's tier, not the rep's. */
 router.get("/retailers/:id/catalog", requireRep, async (req: RepRequest, res) => {
-  const retailer = await assignedRetailer(req.repId!, req.params.id);
+  const retailer = await assignedRetailer(req, req.params.id);
   if (!retailer) return res.status(404).json({ error: "Retailer not found" });
 
   const [products, priceList, overrides, inventory, drafts] = await Promise.all([
@@ -813,12 +849,12 @@ router.get("/orders/:id", requireRep, async (req: RepRequest, res) => {
     where: {
       id: req.params.id,
       OR: [
-        { placedByRepId: req.repId },
-        { retailer: { salesRepId: req.repId } },
+        { placedByRepId: { in: await scopedSalesRepIds(req) } },
+        { retailer: { salesRepId: { in: await scopedSalesRepIds(req) } } },
       ],
     },
     include: {
-      retailer: { select: { id: true, name: true, phone: true, shopAddress: true } },
+      retailer: { select: { id: true, name: true, phone: true, shopAddress: true, salesRepId: true } },
       items: { include: { variant: { include: { product: true } } } },
       delivery: true,
       invoices: { select: orderInvoiceDetailSelect, orderBy: orderInvoiceOrderBy },
@@ -843,6 +879,7 @@ router.get("/orders/:id", requireRep, async (req: RepRequest, res) => {
     order: {
       ...attributedOrder,
       ...orderBillingView(order.invoices, order.retailerId),
+      canManageCancellation: order.placedByRepId === req.repId || order.retailer.salesRepId === req.repId,
       isOnHold: Boolean(order.isOnHold),
       commercialStatus: currentCode,
     },
@@ -858,8 +895,8 @@ router.get("/orders", requireRep, async (req: RepRequest, res) => {
   const orders = await prisma.order.findMany({
     where: {
       OR: [
-        { placedByRepId: req.repId },
-        { retailer: { salesRepId: req.repId } },
+        { placedByRepId: { in: await scopedSalesRepIds(req) } },
+        { retailer: { salesRepId: { in: await scopedSalesRepIds(req) } } },
       ],
     },
     include: {
@@ -1060,7 +1097,7 @@ router.post("/orders", requireRep, createRateLimiter({ name: "rep-order", limit:
     return res.status(400).json({ error: "Invalid input", details: parsed.error.flatten() });
   }
 
-  const retailer = await assignedRetailer(req.repId!, parsed.data.retailerId);
+  const retailer = await assignedRetailer(req, parsed.data.retailerId);
   if (!retailer) return res.status(404).json({ error: "Retailer not found" });
 
   const result = await createOrderForRetailer(
@@ -1076,6 +1113,7 @@ router.post("/orders", requireRep, createRateLimiter({ name: "rep-order", limit:
       dispatchDate: parsed.data.dispatchDate,
       remarks: parsed.data.remarks,
       transportName: parsed.data.transportName,
+      allowedRetailerRepIds: await scopedSalesRepIds(req),
     }
   );
   if (!result.ok) return res.status(result.status).json(result.body);

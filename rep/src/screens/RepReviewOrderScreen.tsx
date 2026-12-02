@@ -1,3 +1,5 @@
+import { DateField } from "../components/DateField";
+import { localDayKey } from "../dateOnly";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { checkoutCommercialReference, openCreatedOrder } from "./sellingFlow";
 import { Alert, AppState, AppStateStatus, ActivityIndicator, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
@@ -34,6 +36,9 @@ export default function RepReviewOrderScreen({ route, navigation }: any) {
   const [quote, setQuote] = useState<any>(null);
   const [quoteReady, setQuoteReady] = useState(false);
   const [schemePreview, setSchemePreview] = useState<any | null>(null);
+  const [manualRates, setManualRates] = useState<{ variantId: string; rate: string }[]>([]);
+  const [rateDraft, setRateDraft] = useState<Record<string, string> | null>(null);
+  const [rateError, setRateError] = useState("");
   const [quoteError, setQuoteError] = useState("");
   const [refreshingQuote, setRefreshingQuote] = useState(false);
   const [rateApprovalSubmitting, setRateApprovalSubmitting] = useState(false);
@@ -42,7 +47,7 @@ export default function RepReviewOrderScreen({ route, navigation }: any) {
   const [appliedCoupon, setAppliedCoupon] = useState<CouponDefinition | null>(null);
   const [couponDiscount, setCouponDiscount] = useState(0);
   const [couponError, setCouponError] = useState("");
-  const [dispatchDateOption, setDispatchDateOption] = useState<"any" | "today" | "tomorrow" | "in_2_days" | "in_3_days">("any");
+  const [dispatchDate, setDispatchDate] = useState("");
   const [transportName, setTransportName] = useState("");
   const [remarks, setRemarks] = useState("");
   const [activeVisitId, setActiveVisitId] = useState<string | null>(route.params?.visitId ?? null);
@@ -59,6 +64,7 @@ export default function RepReviewOrderScreen({ route, navigation }: any) {
   }, [retailerId, activeVisitId]);
   const quoteRef = useRef<any>(null);
   const refreshInFlight = useRef(false);
+  const quoteRequest = useRef(0);
   const checkoutKey = useRef<string | null>(null);
   const submitLock = useRef(false);
   const appState = useRef<AppStateStatus>(AppState.currentState);
@@ -84,14 +90,6 @@ export default function RepReviewOrderScreen({ route, navigation }: any) {
   const quoteTotal = quote ? Number(quote.snapshot?.total) : undefined;
   const rawTotal = quoteTotal ?? displayTotal;
 
-  const getSelectedDispatchDate = () => {
-    if (dispatchDateOption === "any") return null;
-    const d = new Date();
-    if (dispatchDateOption === "tomorrow") d.setDate(d.getDate() + 1);
-    else if (dispatchDateOption === "in_2_days") d.setDate(d.getDate() + 2);
-    else if (dispatchDateOption === "in_3_days") d.setDate(d.getDate() + 3);
-    return d.toISOString();
-  };
 
   const couponsUnavailable = Boolean(quote?.snapshot?.routing) || proposalDemandMode;
   const canApplyCoupon = quoteReady && !couponsUnavailable && !quote?.acceptedAt;
@@ -167,6 +165,7 @@ export default function RepReviewOrderScreen({ route, navigation }: any) {
   }, [intentId, navigation]);
 
   const requestQuote = useCallback(async () => {
+    const requestId = ++quoteRequest.current;
     const requestedBasket = basket;
     const requestedItems = JSON.parse(requestedBasket);
     if (requestedItems.length === 0) return;
@@ -179,13 +178,14 @@ export default function RepReviewOrderScreen({ route, navigation }: any) {
       const pinnedQuoteId = proposalIntent?.conversionCommercialQuoteId;
       const result = pinnedQuoteId && !replaceExpiredIntentQuote.current
         ? await repApi.refreshCommercialQuote(pinnedQuoteId)
-        : await repApi.commercialQuote(retailerId, requestedItems);
-      if (basketRef.current !== requestedBasket) return;
+        : await repApi.commercialQuote(retailerId, requestedItems, manualRates.filter(rate =>
+            requestedItems.some((item: { variantId: string }) => item.variantId === rate.variantId)));
+      if (requestId !== quoteRequest.current || basketRef.current !== requestedBasket) return;
       applyQuote(result.quote);
       setSchemePreview(result.quote?.acceptedAt ? null : result.schemePreview ?? null);
       if (proposalDemandMode && !result.quote) {
         const catalog = await repApi.catalogFor(retailerId);
-        if (basketRef.current !== requestedBasket) return;
+        if (requestId !== quoteRequest.current || basketRef.current !== requestedBasket) return;
         const prices: Record<string, number> = {};
         for (const group of catalogGroups(catalog)) {
           for (const sku of group.skus) if (sku.price != null) prices[sku.id] = Number(sku.price);
@@ -194,7 +194,7 @@ export default function RepReviewOrderScreen({ route, navigation }: any) {
       }
       replaceExpiredIntentQuote.current = false;
     } catch (err) {
-      if (basketRef.current === requestedBasket) {
+      if (requestId === quoteRequest.current && basketRef.current === requestedBasket) {
         if (err instanceof ApiError) {
           const code = err.body?.error;
           const productName = typeof err.body?.details?.productName === "string" ? err.body.details.productName : undefined;
@@ -217,7 +217,7 @@ export default function RepReviewOrderScreen({ route, navigation }: any) {
         }
       }
     }
-  }, [applyQuote, basket, proposalDemandMode, proposalIntent?.conversionCommercialQuoteId, retailerId]);
+  }, [applyQuote, basket, manualRates, proposalDemandMode, proposalIntent?.conversionCommercialQuoteId, retailerId]);
 
   useEffect(() => {
     void requestQuote();
@@ -310,6 +310,10 @@ export default function RepReviewOrderScreen({ route, navigation }: any) {
 
   const submit = useCallback(async () => {
     if (submitLock.current || activeLines.length === 0) return;
+    if (rateDraft) {
+      Alert.alert("Finish editing rates", "Apply or cancel the rate changes before placing this order.");
+      return;
+    }
     if (proposalIntent?.demandState === "converted" && proposalIntent.convertedOrderId) {
       navigation.replace("OrderDetail", { orderId: proposalIntent.convertedOrderId });
       return;
@@ -327,7 +331,11 @@ export default function RepReviewOrderScreen({ route, navigation }: any) {
     try {
       let result: any;
       if (proposalDemandMode) {
-        result = await repApi.convertProposalOrderIntent(intentId, checkoutCommercialReference(quote));
+        result = await repApi.convertProposalOrderIntent(intentId, checkoutCommercialReference(quote), {
+          dispatchDate: dispatchDate || undefined,
+          transportName: transportName.trim() || undefined,
+          remarks: remarks.trim() || undefined,
+        });
       } else {
         checkoutKey.current ??= `rep-checkout-${Date.now()}-${Math.random().toString(36).slice(2)}`;
         result = await repApi.createOrder(
@@ -337,7 +345,7 @@ export default function RepReviewOrderScreen({ route, navigation }: any) {
           checkoutCommercialReference(quote),
           canApplyCoupon ? appliedCoupon?.code : undefined,
           {
-            dispatchDate: getSelectedDispatchDate(),
+            dispatchDate: dispatchDate || null,
             transportName: transportName.trim() || null,
             remarks: remarks.trim() || null,
           }
@@ -372,7 +380,22 @@ export default function RepReviewOrderScreen({ route, navigation }: any) {
       submitLock.current = false;
       setPlacing(false);
     }
-  }, [activeLines, activeVisitId, appliedCoupon, canApplyCoupon, clearCart, intentId, navigation, proposalDemandMode, proposalIntent, quote, quoteError, quoteReady, refreshQuote, retailerId, retailerName, t, placing, dispatchDateOption, transportName, remarks]);
+  }, [activeLines, activeVisitId, appliedCoupon, canApplyCoupon, clearCart, intentId, navigation, proposalDemandMode, proposalIntent, quote, quoteError, quoteReady, rateDraft, refreshQuote, retailerId, retailerName, t, placing, dispatchDate, transportName, remarks]);
+
+  const applyManualRates = () => {
+    const rates = Object.entries(rateDraft ?? {}).flatMap(([variantId, input]) => {
+      const rate = input.trim();
+      return rate ? [{ variantId, rate }] : [];
+    });
+    if (rates.some(({ rate }) => !/^\d+(\.\d{1,2})?$/.test(rate) || Number(rate) <= 0 || Number(rate) > 9999999999.99)) {
+      setRateError("Enter a rate greater than zero with up to two decimal places.");
+      return;
+    }
+    setQuoteReady(false);
+    setManualRates(rates);
+    setRateDraft(null);
+    setRateError("");
+  };
 
   const handleFeedbackComplete = () => {
     setShowVisitFeedback(false);
@@ -473,6 +496,39 @@ export default function RepReviewOrderScreen({ route, navigation }: any) {
           ))}
         </Surface>
 
+        {!proposalDemandMode && quote?.snapshot?.lines?.length > 0 && !quote.acceptedAt ? (
+          <Surface>
+            {rateDraft ? (
+              <>
+                <SectionHeader title="Manual product rates" />
+                <Text style={styles.muted}>Enter the agreed rate before tax. Leave a field empty to use the catalogue rate.</Text>
+                {quote.snapshot.lines.map((line: { variantId: string; productName: string; rate: string; rateBasis: string }) => {
+                  const label = `${line.productName} · ₹ per ${line.rateBasis === "quintal" ? "quintal" : "case"}`;
+                  return <View key={line.variantId} style={styles.inputGroup}>
+                    <Text style={styles.inputLabel}>{label}</Text>
+                    <TextInput
+                      accessibilityLabel={label}
+                      style={styles.textInput}
+                      keyboardType="decimal-pad"
+                      placeholder={String(line.rate)}
+                      value={rateDraft[line.variantId] ?? ""}
+                      onChangeText={value => setRateDraft(current => ({ ...current, [line.variantId]: value }))}
+                      maxLength={13}
+                    />
+                  </View>;
+                })}
+                {rateError ? <Text accessibilityRole="alert" style={styles.error}>{rateError}</Text> : null}
+                <PrimaryButton label="Apply rates" onPress={applyManualRates} />
+                <SecondaryButton label="Cancel rate changes" onPress={() => { setRateDraft(null); setRateError(""); }} />
+              </>
+            ) : (
+              <SecondaryButton label={quote.snapshot.manualRateByStaffId ? "Edit manual rates" : "Enter rates manually"}
+                disabled={placing || !quoteReady}
+                onPress={() => setRateDraft(Object.fromEntries(manualRates.map(({ variantId, rate }) => [variantId, rate])))} />
+            )}
+          </Surface>
+        ) : null}
+
         <Surface style={styles.quoteSurface}>
           <View style={styles.quoteHeader}>
             <View style={styles.quoteCopy}>
@@ -562,30 +618,13 @@ export default function RepReviewOrderScreen({ route, navigation }: any) {
 
           {/* Point 2: Dispatch Date */}
           <View style={styles.inputGroup}>
-            <Text style={styles.inputLabel}>📅 Preferred Dispatch / Delivery Date</Text>
-            <Text style={styles.inputHint}>
-              Select a preferred delivery date. If no date is selected, the order can be delivered at any time (same day eligible).
-            </Text>
-            <View style={styles.chipsRow}>
-              {[
-                { key: "any", label: "Any time (Same day)" },
-                { key: "today", label: "Today" },
-                { key: "tomorrow", label: "Tomorrow" },
-                { key: "in_2_days", label: "In 2 Days" },
-                { key: "in_3_days", label: "In 3 Days" },
-              ].map((opt) => (
-                <TouchableOpacity
-                  key={opt.key}
-                  style={[styles.chip, dispatchDateOption === opt.key && styles.chipActive]}
-                  onPress={() => setDispatchDateOption(opt.key as any)}
-                  disabled={placing}
-                >
-                  <Text style={[styles.chipText, dispatchDateOption === opt.key && styles.chipTextActive]}>
-                    {opt.label}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
+            <DateField label="Preferred delivery date" value={dispatchDate}
+              onChange={setDispatchDate} minDate={localDayKey()} disabled={placing} />
+            {dispatchDate ? (
+              <TouchableOpacity accessibilityRole="button" disabled={placing} onPress={() => setDispatchDate("")} style={styles.clearDeliveryDate}>
+                <Text style={styles.chipText}>Clear date</Text>
+              </TouchableOpacity>
+            ) : <Text style={styles.inputHint}>Any time, including today</Text>}
           </View>
 
           {/* Point 4: Transport Name */}
@@ -753,21 +792,8 @@ const styles = StyleSheet.create({
   inputGroup: { gap: spacing.xs },
   inputLabel: { color: colors.ink, fontSize: 13, fontWeight: "700" },
   inputHint: { color: colors.inkMuted, fontSize: 11.5, lineHeight: 16 },
-  chipsRow: { flexDirection: "row", flexWrap: "wrap", gap: spacing.xs, marginTop: spacing.xs },
-  chip: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: spacing.sm,
-    backgroundColor: colors.surfaceAlt,
-    borderWidth: 1,
-    borderColor: colors.separator,
-  },
-  chipActive: {
-    backgroundColor: colors.primary,
-    borderColor: colors.primary,
-  },
+  clearDeliveryDate: { alignSelf: "flex-start", paddingVertical: 8 },
   chipText: { fontSize: 12, fontWeight: "600", color: colors.ink },
-  chipTextActive: { color: colors.onDark, fontWeight: "700" },
   textInput: {
     minHeight: 44,
     backgroundColor: colors.surfaceAlt,

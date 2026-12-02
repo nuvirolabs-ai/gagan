@@ -5,7 +5,10 @@ import { randomUUID } from "node:crypto";
 import { afterAll,beforeAll,describe,it,expect,vi } from "vitest";
 import { prisma } from "../../../lib/prisma";
 import { CommercialStatusCode } from "@prisma/client";
-vi.mock("../../../lib/adminAuth",()=>({requireAdmin:(_req:unknown,_res:unknown,next:()=>void)=>next()}));
+vi.mock("../../../lib/adminAuth", () => {
+ const allow = (_req: unknown, _res: unknown, next: () => void) => next();
+ return { requireAdmin: allow, requireAnyAdminPermission: () => allow };
+});
 import routes from "../../../routes/admin/orders";
 import { ApprovalService } from "../../approvals/approvalService";
 import { DisputeService } from "../../approvals/disputeService";

@@ -202,6 +202,7 @@ export async function createOrderForRetailer(
           unitsPerCase: true,
           unitWeightKg: true,
           unit: true,
+          catalogKey: true,
           catalogIdentityMasterPack: true,
           sellingEntity: true,
           routingClass: true,

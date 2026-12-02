@@ -243,6 +243,10 @@ router.post("/price-list", async (req, res) => {
   const variant = await prisma.variant.findUnique({ where: { id: parsed.data.variantId } });
   if (!variant) return res.status(404).json({ error: "Variant not found" });
 
+  if (variant.catalogStatus === "pending_review") {
+    return res.status(409).json({ error: "draft_commercial_configuration_required" });
+  }
+
   const targetRateBasis = parsed.data.rateBasis ?? variant.listRateBasis ?? "case";
 
   // Update all tiers with this price so there is only one consistent price across the platform

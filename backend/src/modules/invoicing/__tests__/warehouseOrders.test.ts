@@ -162,7 +162,7 @@ describe("warehouse order API on local PostgreSQL", () => {
     if (permission && createdCatalog.permission) await prisma.permission.delete({ where: { id: permission.id } });
   });
 
-  it("returns only eligible warehouse orders with line items and no commercial amounts", async () => {
+  it("returns eligible warehouse orders with the saved line price and order total", async () => {
     const response = await request(app)
       .get("/admin/warehouse-orders")
       .set("Authorization", `Bearer ${warehouseToken}`)
@@ -177,8 +177,8 @@ describe("warehouse order API on local PostgreSQL", () => {
       retailer: { id: ids.retailer, name: `Warehouse retailer ${run}` },
       items: [{ qtyOrdered: 3, variant: { unitSize: "1 kg", unit: "case", unitsPerCase: 12, product: { name: `Warehouse item ${run}` } } }],
     });
-    expect(order).not.toHaveProperty("orderTotal");
-    expect(order.items[0]).not.toHaveProperty("unitPrice");
+    expect(order.orderTotal).toBe(9876);
+    expect(order.items[0].unitPrice).toBe(3292);
   });
 
   it("shows placed orders in the overview and pending queue without allowing packing", async () => {
@@ -205,7 +205,7 @@ describe("warehouse order API on local PostgreSQL", () => {
     expect(await prisma.order.findUnique({ where: { id: ids.placed } })).toMatchObject({ status: "placed" });
   });
 
-  it("allows only warehouse-capable identities into the warehouse queue", async () => {
+  it("keeps the queue restricted and requires additional permission to amend billing at approval", async () => {
     await request(app)
       .get("/admin/warehouse-orders")
       .set("Authorization", `Bearer ${salespersonToken}`)
@@ -213,10 +213,11 @@ describe("warehouse order API on local PostgreSQL", () => {
     await request(app)
       .get("/admin/orders")
       .set("Authorization", `Bearer ${warehouseToken}`)
-      .expect(403);
+      .expect(200);
     await request(app)
-      .post(`/admin/orders/${ids.confirmed}/approve`)
+      .post(`/admin/orders/${ids.placed}/approve`)
       .set("Authorization", `Bearer ${warehouseToken}`)
+      .send({ remarks: "Requires order-edit permission" })
       .expect(403);
   });
 
@@ -251,7 +252,7 @@ describe("warehouse order API on local PostgreSQL", () => {
       .set("Authorization", `Bearer ${warehouseToken}`)
       .expect(200);
     expect(packed.body.order.status).toBe("packed");
-    expect(packed.body.order).not.toHaveProperty("orderTotal");
+    expect(packed.body.order.orderTotal).toBe(9876);
     expect((await prisma.order.findUniqueOrThrow({ where: { id: ids.confirmed } })).status).toBe("packed");
     expect(await prisma.auditEvent.findFirst({ where: { subjectId: ids.confirmed, action: "order.packed" } }))
       .toMatchObject({ actorStaffId: warehouseStaffId });

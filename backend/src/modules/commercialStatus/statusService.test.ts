@@ -15,7 +15,7 @@ describe("internal commercial status", () => {
       ACCOUNT_OPENED: "#️⃣ New Account",
       RATE_APPROVAL_SENT: "🍓 Rate Approval",
       SALES_ORDER_APPROVAL_SENT: "❤️ Order Approval",
-      SALES_ORDER_PUNCHED: "👍 Order Punched",
+      SALES_ORDER_PUNCHED: "⏳ Pending Order",
       SALES_ORDER_CREATED: "📦 Sales Order Created",
       SALES_ORDER_ON_HOLD: "❌ On Hold",
       ADVANCE_PAYMENT_RECEIVED: "🤝 Advance Party",

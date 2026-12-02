@@ -12,11 +12,13 @@ import { asJson, quoteFor, setFreight, snapshot, type CommercialSnapshot } from 
 import { createInvoiceForDelivery } from "../invoicing/invoiceService";
 import { RetailerProposalService } from "../customers/retailerProposalService";
 import { identitySessionService } from "../identity/sessionRuntime";
+import { resetRateLimits } from "../../platform/http/rateLimit";
 
 const server = createServer(createApp());
 const JT = "jain_traders";
 const PI = "padam_international";
 const retailerId = randomUUID();
+const secondRetailerId = randomUUID();
 const tierId = randomUUID();
 const productIds: string[] = [];
 const variants = new Map<string, string>();
@@ -27,6 +29,8 @@ const address = "Company order test ship-to";
 let adminToken: string;
 let repToken: string;
 let retailerToken: string;
+let secondRepToken: string;
+let secondRetailerToken: string;
 let enabled = false;
 
 function items(input: string) {
@@ -82,7 +86,7 @@ beforeAll(async () => {
   enabled = true;
   const [admin, rep] = await Promise.all([
     prisma.staffUser.findFirstOrThrow({ where: { adminUserId: { not: null } } }),
-    prisma.staffUser.findFirstOrThrow({ where: { salesRepId: { not: null } } }),
+    prisma.staffUser.findFirstOrThrow({ where: { salesRepId: { not: null }, status: "active" } }),
   ]);
   await prisma.tier.create({ data: { id: tierId, name: tierId } });
   await prisma.retailer.create({
@@ -93,20 +97,39 @@ beforeAll(async () => {
     },
   });
   await prisma.creditProfile.create({ data: { retailerId, rating: "N", kycVerifiedAt: new Date() } });
+  const secondRep = await prisma.staffUser.findFirstOrThrow({
+    where: { status: "active", salesRepId: { not: null }, NOT: { salesRepId: rep.salesRepId } },
+  });
+  await prisma.retailer.create({
+    data: {
+      id: secondRetailerId, name: "Second company order test retailer", phone: secondRetailerId, tierId,
+      creditLimit: 9_000_000, deliveryCity: outside, shopAddress: address, salesRepId: secondRep.salesRepId,
+      sapCustomerId: `MOCK-${secondRetailerId}`, status: "active",
+    },
+  });
+  await prisma.creditProfile.create({ data: { retailerId: secondRetailerId, rating: "N", kycVerifiedAt: new Date() } });
   const sessions = identitySessionService();
   const [adminSession, repSession, retailerSession] = await Promise.all([
     sessions.createSession({ realm: "admin", subjectId: admin.id }),
     sessions.createSession({ realm: "staff", subjectId: rep.id }),
     sessions.createSession({ realm: "retailer", subjectId: retailerId }),
   ]);
+  const [secondRepSession, secondRetailerSession] = await Promise.all([
+    sessions.createSession({ realm: "staff", subjectId: secondRep.id }),
+    sessions.createSession({ realm: "retailer", subjectId: secondRetailerId }),
+  ]);
+  secondRepToken = secondRepSession.accessToken;
+  secondRetailerToken = secondRetailerSession.accessToken;
   [adminToken, repToken, retailerToken] = [adminSession.accessToken, repSession.accessToken, retailerSession.accessToken];
-  sessionIds.push(adminSession.session.id, repSession.session.id, retailerSession.session.id);
+  sessionIds.push(adminSession.session.id, repSession.session.id, retailerSession.session.id, secondRepSession.session.id, secondRetailerSession.session.id);
   for (const [key, routingClass, weight] of [
     ["LT", "LAXMI_TOOR", 30], ["LTB", "LAXMI_TOOR", 50],
     ["R", "OTHER", 30], ["P", "OTHER", 30], ["S", "OTHER", 30], ["KA", "OTHER", 30],
     ["OD", "OTHER", 30], ["N", "OTHER", 30], ["L", "OTHER", 30],
     ["M4", "INSTANT_MIX", 4], ["M5", "INSTANT_MIX", 5], ["M10", "INSTANT_MIX", 10],
-    ["M25", "INSTANT_MIX", 25], ["LEG", null, 30], ["PROMO_RICE", "OTHER", 30],
+    ["M24", "INSTANT_MIX", 24], ["M25", "INSTANT_MIX", 25], ["M26", "INSTANT_MIX", 26],
+    ["MX", "INSTANT_MIX", 30], ["R20", "OTHER", 20], ["R40", "OTHER", 40],
+    ["FORMER_PADAM", null, 30], ["LEG", null, 30], ["PROMO_RICE", "OTHER", 30],
   ] as const) {
     const product = await prisma.product.create({
       data: { name: `Company order test ${key} ${retailerId}`, category: key === "PROMO_RICE" ? "Rice" : "Audit", sapMaterialId: `${retailerId}-${key}` },
@@ -115,8 +138,11 @@ beforeAll(async () => {
     const variant = await prisma.variant.create({
       data: {
         productId: product.id, unitSize: `${weight}kg`, unit: "kg", unitsPerCase: 1, unitWeightKg: weight,
-        routingClass, routingBagEquivalent: routingClass === "OTHER" ? "1.000" : null,
-        gstPercent: routingClass ? 5 : null,
+        routingClass,
+        catalogIdentityMasterPack: key === "MX" ? "30KG BOX" : ["R20", "R40", "FORMER_PADAM"].includes(key) ? `${weight}KG Bag` : null,
+        routingBagEquivalent: routingClass === "OTHER" ? key === "R20" ? "0.667" : key === "R40" ? "1.333" : "1.000" : null,
+        sellingEntity: key === "FORMER_PADAM" ? PI : null,
+        gstPercent: routingClass || key === "FORMER_PADAM" ? 5 : null,
       },
     });
     await prisma.priceList.create({ data: { tierId, productId: product.id, variantId: variant.id, rateBasis: "case", price: 3000 } });
@@ -135,13 +161,14 @@ afterAll(async () => {
     });
   }
   if (!enabled) return;
+  const retailerScope = { in: [retailerId, secondRetailerId] };
   const [orders, documents, ledger] = await Promise.all([
-    prisma.order.findMany({ where: { retailerId }, select: { id: true } }),
-    prisma.companySalesOrder.findMany({ where: { order: { retailerId } }, select: { id: true } }),
-    prisma.ledgerEntry.findMany({ where: { retailerId }, select: { id: true } }),
+    prisma.order.findMany({ where: { retailerId: retailerScope }, select: { id: true } }),
+    prisma.companySalesOrder.findMany({ where: { order: { retailerId: retailerScope } }, select: { id: true } }),
+    prisma.ledgerEntry.findMany({ where: { retailerId: retailerScope }, select: { id: true } }),
   ]);
   const ids = [...orders, ...documents, ...ledger].map(row => row.id);
-  const proposals = await prisma.retailerProposal.findMany({ where: { retailerId }, select: { id: true } });
+  const proposals = await prisma.retailerProposal.findMany({ where: { retailerId: retailerScope }, select: { id: true } });
   const proposalIds = proposals.map(proposal => proposal.id);
   const intents = await prisma.retailerProposalOrderIntent.findMany({
     where: { proposalId: { in: proposalIds } }, select: { id: true },
@@ -151,29 +178,28 @@ afterAll(async () => {
   await prisma.retailerProposalOrderIntent.deleteMany({ where: { proposalId: { in: proposalIds } } });
   await prisma.retailerProposal.deleteMany({ where: { id: { in: proposalIds } } });
   await prisma.sapOutbox.deleteMany({ where: { referenceId: { in: ids } } });
-  await prisma.financialLedgerEntry.deleteMany({ where: { retailerId } });
-  await prisma.invoiceLine.deleteMany({ where: { invoice: { retailerId } } });
-  await prisma.invoice.deleteMany({ where: { retailerId } });
-  await prisma.ledgerEntry.deleteMany({ where: { retailerId } });
-  await prisma.delivery.deleteMany({ where: { order: { retailerId } } });
-  await prisma.dispatchAuthorization.deleteMany({ where: { order: { retailerId } } });
-  await prisma.approvalRequest.deleteMany({ where: { retailerId } });
-  await prisma.creditDecisionComparison.deleteMany({ where: { retailerId } });
-  await prisma.creditAssessment.deleteMany({ where: { retailerId } });
-  await prisma.orderItem.deleteMany({ where: { order: { retailerId } } });
-  await prisma.order.deleteMany({ where: { retailerId } });
-  await prisma.commercialQuote.deleteMany({ where: { retailerId } });
-  await prisma.creditProfile.deleteMany({ where: { retailerId } });
+  await prisma.financialLedgerEntry.deleteMany({ where: { retailerId: retailerScope } });
+  await prisma.invoiceLine.deleteMany({ where: { invoice: { retailerId: retailerScope } } });
+  await prisma.invoice.deleteMany({ where: { retailerId: retailerScope } });
+  await prisma.ledgerEntry.deleteMany({ where: { retailerId: retailerScope } });
+  await prisma.delivery.deleteMany({ where: { order: { retailerId: retailerScope } } });
+  await prisma.dispatchAuthorization.deleteMany({ where: { order: { retailerId: retailerScope } } });
+  await prisma.approvalRequest.deleteMany({ where: { retailerId: retailerScope } });
+  await prisma.creditDecisionComparison.deleteMany({ where: { retailerId: retailerScope } });
+  await prisma.creditAssessment.deleteMany({ where: { retailerId: retailerScope } });
+  await prisma.orderItem.deleteMany({ where: { order: { retailerId: retailerScope } } });
+  await prisma.order.deleteMany({ where: { retailerId: retailerScope } });
+  await prisma.commercialQuote.deleteMany({ where: { retailerId: retailerScope } });
+  await prisma.creditProfile.deleteMany({ where: { retailerId: retailerScope } });
   await prisma.deviceSession.deleteMany({ where: { id: { in: sessionIds } } });
-  await prisma.retailer.deleteMany({ where: { id: retailerId } });
+  await prisma.retailer.deleteMany({ where: { id: retailerScope } });
   await prisma.priceList.deleteMany({ where: { tierId } });
   await prisma.variant.deleteMany({ where: { productId: { in: productIds } } });
   await prisma.product.deleteMany({ where: { id: { in: productIds } } });
   await prisma.tier.deleteMany({ where: { id: tierId } });
 });
 
-describe("confirmed routing scenarios persisted as company sales orders", () => {
-  it.each([
+const routingCases = [
     ["T01", "Indore", "R:100", "", 1], ["T02", "Indore", "LT:20 R:5", "", 1],
     ["T03", "Indore", "KA:2 OD:3 P:20", "", 1], ["T04", "Indore", "LT:1 M10:1 R:10", "", 1],
     ["T05", outside, "LT:1", "", 1], ["T06", outside, "LT:100", "", 1],
@@ -191,26 +217,182 @@ describe("confirmed routing scenarios persisted as company sales orders", () => 
     ["T29", "Indore City", "M5:1", "", 1], ["T30", outside, "LT:2 LTB:10 R:5", "R", 2],
     ["T31", outside, "R:4 LT:1", "", 1], ["T32", outside, "R:5 LT:1", "R", 2],
     ["T33", "Indore", "LT:1 R:50", "", 1], ["T34", outside, "LT:1 R:50", "R", 2],
-    ["BD01", outside, "LT:1 M25:1", "M25", 2],
-  ] as const)("%s creates exactly the expected company documents", async (id, city, input, padam, count) => {
+    ["R08-loose-under-five-kg", outside, "LT:2 M4:1", "", 1, "0.800"],
+    ["R08-loose-five-kg", outside, "LT:2 M5:1", "", 1, "1.000"],
+    ["R08-loose-under-threshold", outside, "LT:2 M24:1", "", 1, "4.800"],
+    ["R08-loose-exact-threshold", outside, "LT:1 M25:1", "M25", 2, "5.000"],
+    ["R08-loose-over-threshold", outside, "LT:1 M26:1", "M26", 2, "5.200"],
+    ["R09-mixed-under-threshold", outside, "M4:1 R:4", "", 1, "4.800"],
+    ["R09-mixed-exact-threshold", outside, "M5:1 R:4", "M5 R", 1, "5.000"],
+    ["R09-mixed-over-threshold", outside, "LT:20 M10:1 R:4", "M10 R", 2, "6.000"],
+    ["BD01-full-pack-only-under", outside, "MX:4", "", 1, "4.000"],
+    ["BD01-full-pack-only-exact", outside, "MX:5", "MX", 1, "5.000"],
+    ["BD01-full-pack-with-loose-and-dal", outside, "MX:3 M5:1 OD:1 LT:3", "MX M5 OD", 2, "5.000"],
+    ["BD01-full-pack-and-laxmi-under", outside, "MX:3 LT:1", "", 1, "3.000"],
+    ["BD02-indore-all-groups", "Indore City", "MX:6 M10:1 LT:2 R:9 P:8 S:7 KA:6 OD:5", "", 1, "0.000"],
+    ["BD03-20kg-four", outside, "R20:4", "", 1, "4.000"],
+    ["BD03-20kg-five", outside, "R20:5", "R20", 1, "5.000"],
+    ["BD03-40kg-four", outside, "R40:4", "", 1, "4.000"],
+    ["BD03-40kg-five", outside, "R40:5", "R40", 1, "5.000"],
+    ["BD03-combined-bag-sizes", outside, "R20:2 R40:3 LT:1", "R20 R40", 2, "5.000"],
+    ["legacy-fixed-firm-indore", "Indore", "FORMER_PADAM:9", "", 1, "0.000"],
+    ["legacy-fixed-firm-below", outside, "FORMER_PADAM:4", "", 1, "4.000"],
+    ["legacy-fixed-firm-mixed", outside, "FORMER_PADAM:2 OD:3", "FORMER_PADAM OD", 1, "5.000"],
+] as const;
+
+describe("PDF accounting scenarios through authenticated checkout", () => {
+  const scenarios = routingCases.flatMap((scenario, index) =>
+    (["retailer", "rep"] as const).map(channel => ({ name: scenario[0], scenario, index, channel })));
+  it.each(scenarios)("$name assigns the same quote and company orders via $channel", async ({ scenario, index, channel }) => {
+    const [id, city, input, padam, count, eligibleBags] = scenario;
+    const second = index % 2 === 1;
+    const customerId = second ? secondRetailerId : retailerId;
+    const token = channel === "rep" ? (second ? secondRepToken : repToken) : (second ? secondRetailerToken : retailerToken);
+    const prefix = channel === "rep" ? "/rep" : "";
+    const auth = `Bearer ${token}`;
     const shop = id === "T33" ? "Outside address text" : id === "T34" ? "Indore address text" : address;
-    await setDestination(city, shop);
-    const orderId = await submit(input, await quote(input));
-    const documents = await readCompanyOrders(orderId);
+    // Isolate each basket from unrelated scenarios while keeping authentication and order validation active.
+    resetRateLimits();
+    const retailer = await prisma.retailer.update({ where: { id: customerId }, data: { deliveryCity: city, shopAddress: shop } });
+    const orderItems = items(input);
+    const basket = { items: orderItems, ...(channel === "rep" ? { retailerId: customerId } : {}) };
+    const { body: { quote: priced } } = await request(server).post(`${prefix}/commercial/quotes`).set("Authorization", auth)
+      .send(basket).expect(200);
     const expected = new Map<string, number>();
-    for (const item of items(input)) expected.set(item.variantId, (expected.get(item.variantId) ?? 0) + item.qty);
+    for (const line of orderItems) expected.set(line.variantId, (expected.get(line.variantId) ?? 0) + line.qty);
     const expectedRows = [...expected].map(([variantId, qty]) => [
       labels.get(variantId)!, qty, padam.split(" ").includes(labels.get(variantId)!) ? PI : JT,
     ]).sort();
+    const quotedRows = priced.snapshot.lines.map((line: { variantId: string; cases: number; entity: string }) =>
+      [labels.get(line.variantId), line.cases, line.entity]).sort();
+    expect(quotedRows).toEqual(expectedRows);
+    expect(priced.snapshot.routing.destinationCity).toBe(city);
+    if (eligibleBags !== undefined) expect(priced.snapshot.routing.eligibleContributionBags).toBe(eligibleBags);
+
+    const { body: { order } } = await request(server).post(`${prefix}/orders`).set("Authorization", auth)
+      .set("Idempotency-Key", randomUUID()).send({
+        ...basket, commercial: { quoteId: priced.id, revision: priced.revision },
+      }).expect(201);
+    const stored = await prisma.order.findUniqueOrThrow({ where: { id: order.id } });
+    expect(stored).toMatchObject({ retailerId: customerId, placedBy: channel, placedByRepId: channel === "rep" ? retailer.salesRepId : null });
+    expect(snapshot(stored.commercialSnapshot)?.routing).toEqual(priced.snapshot.routing);
+    const documents = await readCompanyOrders(order.id);
     const actualRows = documents.flatMap(doc => doc.items.map(item => [labels.get(item.variantId), item.qtyOrdered, doc.company])).sort();
     expect(actualRows).toEqual(expectedRows);
     expect(documents).toHaveLength(count);
-    expect(documents.every(doc => doc.items.length > 0 && doc.deliveryCity === city && doc.deliveryAddress === shop)).toBe(true);
-    expect(new Set(documents.map(doc => doc.reference)).size).toBe(count);
+    for (const document of documents) {
+      const suffix = document.company === JT ? "JT" : "PI";
+      expect(document).toMatchObject({ deliveryCity: city, deliveryAddress: shop, reference: `GGN-${String(stored.orderNo).padStart(8, "0")}-${suffix}` });
+    }
+    const admin = await request(server).get(`/admin/warehouse-orders/${order.id}`)
+      .set("Authorization", `Bearer ${adminToken}`).expect(200);
+    expect(admin.body.order.companySalesOrders).toEqual(expect.arrayContaining(documents.map(
+      ({ company, reference }) => expect.objectContaining({ company, reference })
+    )));
+  });
+});
+
+describe("checkout routing safeguards", () => {
+  it.each([
+    ["variant", "retailer"], ["product", "retailer"], ["variant", "rep"], ["product", "rep"],
+  ] as const)("requires billing setup for an unconfigured %s identity via %s", async (identity, channel) => {
+    resetRateLimits();
+    await setDestination(outside);
+    const variantId = variants.get("LEG")!;
+    const variant = await prisma.variant.findUniqueOrThrow({ where: { id: variantId } });
+    const catalogKey = `routing-test:${variantId}`;
+    if (identity === "variant") await prisma.variant.update({ where: { id: variantId }, data: { catalogKey } });
+    else await prisma.product.update({ where: { id: variant.productId }, data: { catalogKey } });
+    try {
+      const prefix = channel === "rep" ? "/rep" : "";
+      const auth = `Bearer ${channel === "rep" ? repToken : retailerToken}`;
+      const basket = { items: items("LEG:5"), ...(channel === "rep" ? { retailerId } : {}) };
+      const quote = await request(server).post(`${prefix}/commercial/quotes`).set("Authorization", auth).send(basket);
+      const key = randomUUID();
+      const direct = await request(server).post(`${prefix}/orders`).set("Authorization", auth)
+        .set("Idempotency-Key", key).send(basket);
+      expect([
+        { status: quote.status, error: quote.body.error },
+        { status: direct.status, error: direct.body.error },
+      ]).toEqual([
+        { status: 422, error: "ROUTING_CLASS_REQUIRED" },
+        { status: 409, error: "commercial_quote_required" },
+      ]);
+      expect(await prisma.order.count({ where: { retailerId, idempotencyKey: key } })).toBe(0);
+    } finally {
+      if (identity === "variant") await prisma.variant.update({ where: { id: variantId }, data: { catalogKey: null } });
+      else await prisma.product.update({ where: { id: variant.productId }, data: { catalogKey: null } });
+    }
+  });
+
+  it("keeps a company quote and order scoped to its retailer and salesperson", async () => {
+    resetRateLimits();
+    await setDestination(outside);
+    const basket = { items: items("LT:1 R:5"), retailerId };
+    const rep = `Bearer ${repToken}`;
+    const otherRep = `Bearer ${secondRepToken}`;
+    await request(server).post("/rep/commercial/quotes").set("Authorization", otherRep).send(basket).expect(404);
+    const { body: { quote: priced } } = await request(server).post("/rep/commercial/quotes")
+      .set("Authorization", rep).send(basket).expect(200);
+    const accepted = { ...basket, commercial: { quoteId: priced.id, revision: priced.revision } };
+    await request(server).post("/orders").set("Authorization", `Bearer ${secondRetailerToken}`)
+      .set("Idempotency-Key", randomUUID()).send(accepted).expect(409);
+    const { body: { order } } = await request(server).post("/rep/orders").set("Authorization", rep)
+      .set("Idempotency-Key", randomUUID()).send(accepted).expect(201);
+    await request(server).get(`/rep/orders/${order.id}`).set("Authorization", otherRep).expect(404);
+    await request(server).get(`/orders/${order.id}`).set("Authorization", `Bearer ${secondRetailerToken}`).expect(404);
   });
 });
 
 describe("company order lifecycle", () => {
+  const firmJourneys = [
+    { outcome: "Indore all Jain", city: "Indore", input: "LT:2 MX:5 R:6", firms: [JT] },
+    { outcome: "outside Indore all Jain", city: outside, input: "LT:8 R:4", firms: [JT] },
+    { outcome: "outside Indore all Padam", city: outside, input: "OD:2 R:3", firms: [PI] },
+    { outcome: "outside Indore split", city: outside, input: "LT:1 MX:3 M5:1 R:1", firms: [JT, PI] },
+  ] as const;
+
+  it.each(firmJourneys.flatMap(journey =>
+    (["retailer", "rep"] as const).map(channel => ({ ...journey, channel })))
+  )("preserves $outcome through approval, dispatch and invoicing via $channel", async ({ city, input, firms, channel }) => {
+    resetRateLimits();
+    const customerId = channel === "rep" ? secondRetailerId : retailerId;
+    await prisma.retailer.update({ where: { id: customerId }, data: { deliveryCity: city, shopAddress: address } });
+    const prefix = channel === "rep" ? "/rep" : "";
+    const auth = `Bearer ${channel === "rep" ? secondRepToken : retailerToken}`;
+    const admin = `Bearer ${adminToken}`;
+    const basket = { items: items(input), ...(channel === "rep" ? { retailerId: customerId } : {}) };
+    const { body: { quote: priced } } = await request(server).post(`${prefix}/commercial/quotes`)
+      .set("Authorization", auth).send(basket).expect(200);
+    const { body: { order } } = await request(server).post(`${prefix}/orders`).set("Authorization", auth)
+      .set("Idempotency-Key", randomUUID())
+      .send({ ...basket, commercial: { quoteId: priced.id, revision: priced.revision } }).expect(201);
+    const warehouse = `/admin/warehouse-orders/${order.id}`;
+    await request(server).post(`/admin/orders/${order.id}/approve`).set("Authorization", admin).expect(200);
+    await request(server).post(`${warehouse}/pack`).set("Authorization", admin).expect(200);
+    const documents = await readCompanyOrders(order.id);
+    expect(documents.map(doc => doc.company)).toEqual(firms);
+    const companyRoutes = documents.map(doc => ({ companySalesOrderId: doc.id, routeId: `TEST-${doc.company}` }));
+    await request(server).post(`${warehouse}/dispatch`).set("Authorization", admin).send({ companyRoutes }).expect(200);
+    const checkDispatch = await readCompanyOrders(order.id);
+    expect(checkDispatch.map(doc => doc.routeId)).toEqual(companyRoutes.map(route => route.routeId));
+    expect(checkDispatch.every(doc => Boolean(doc.dispatchedAt))).toBe(true);
+    const delivered = await request(server).post(`${warehouse}/deliver`).set("Authorization", admin).send({
+      podType: "signature",
+      items: documents.flatMap(doc => doc.items.map(line => ({ orderItemId: line.id, qtyDelivered: line.qtyOrdered }))),
+    }).expect(200);
+    const invoices = await prisma.invoice.findMany({
+      where: { orderId: order.id }, include: { lines: true }, orderBy: { sellingEntity: "asc" },
+    });
+    expect(invoices.map(invoice => invoice.sellingEntity)).toEqual(firms);
+    expect(invoices.map(invoice => invoice.companySalesOrderId)).toEqual(documents.map(doc => doc.id));
+    const quotedTotals = priced.snapshot.entities.map((entity: { entity: string; total: string }) =>
+      [entity.entity, entity.total]).sort();
+    expect(invoices.map(invoice => [invoice.sellingEntity, invoice.total.toFixed(2)]).sort()).toEqual(quotedTotals);
+    expect(invoices.every(invoice => invoice.lines.every(line => line.sellingEntity === invoice.sellingEntity))).toBe(true);
+    expect(delivered.body.invoices.map((invoice: { id: string }) => invoice.id).sort()).toEqual(invoices.map(invoice => invoice.id).sort());
+  });
+
   it("reports the missing delivery field to both apps and restores checkout after the retailer profile is updated", async () => {
     const orderItems = items("R:1");
     const rep = `Bearer ${repToken}`;

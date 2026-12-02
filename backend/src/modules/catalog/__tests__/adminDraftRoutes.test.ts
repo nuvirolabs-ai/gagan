@@ -13,7 +13,7 @@ vi.mock("../../../lib/prisma", () => ({ prisma: {
   variant: { findUnique: mocks.variantFind, findFirst: mocks.variantFindFirst, update: mocks.variantUpdate, create: mocks.variantCreate },
   priceList: { upsert: mocks.priceUpsert },
 } }));
-vi.mock("../../../lib/adminAuth", () => ({ requireAdmin: (req: any, _res: unknown, next: () => void) => { req.staffAuth = { staffId: "staff-1" }; next(); } }));
+vi.mock("../../../lib/adminAuth", () => ({ requireAnyAdminPermission: () => (req: any, _res: unknown, next: () => void) => { req.staffAuth = { staffId: "staff-1" }; next(); } }));
 vi.mock("../draftCataloguePublication", async (original) => ({
   ...await original<typeof import("../draftCataloguePublication")>(),
   publishDraftCatalogueFromBusinessInput: mocks.publishBusiness,

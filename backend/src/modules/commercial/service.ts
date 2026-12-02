@@ -53,7 +53,8 @@ type CheckoutVariant = {
 };
 
 export function usesCompanyRouting(variant: CheckoutVariant) {
-  return Boolean(configuredRoutingClass(variant) || variant.sellingEntity || variant.catalogIdentityMasterPack || variant.catalogKey);
+  return Boolean(configuredRoutingClass(variant) || variant.sellingEntity
+    || variant.catalogIdentityMasterPack || variant.catalogKey || variant.product?.catalogKey);
 }
 
 export function commercialRouting(

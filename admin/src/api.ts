@@ -571,8 +571,8 @@ export const api = {
   },
   retailerProposalPhoto: (path: string) => requestBlob(path),
   retailerProposalFormMetadata: () => request("/admin/retailer-proposals/form-metadata"),
-  approveRetailerProposal: (id: string, tierId?: string) =>
-    post(`/admin/retailer-proposals/${id}/approve`, tierId ? { tierId } : {}),
+  approveRetailerProposal: (id: string, tierId?: string, verifiedDeliveryCity?: string) =>
+    post(`/admin/retailer-proposals/${id}/approve`, { tierId, verifiedDeliveryCity }),
   rejectRetailerProposal: (id: string, reason: string) =>
     post(`/admin/retailer-proposals/${id}/reject`, { reason }),
   creditNewRetailerReviews: (status?: string) =>

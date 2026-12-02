@@ -324,8 +324,6 @@ export async function setupFreshSalesWarehouseCluster() {
             catalogStatus: "active",
             catalogImageStatus: "exact",
             gstPercent: 5,
-            routingClass: "OTHER",
-            routingBagEquivalent: bagEquiv,
             gstPendingOrderAllowed: false,
             listRate: vData.casePrice,
             listRateBasis: "case",
@@ -404,22 +402,6 @@ export async function setupFreshSalesWarehouseCluster() {
       },
     });
   }
-
-  // 7b. Reconcile all active catalog variants and retailers to ensure 100% orderable quotes
-  console.log("7b. Ensuring all active variants and retailers have commercial routing configured...");
-  await prisma.$executeRawUnsafe(`
-    UPDATE "Variant"
-    SET "routingClass" = 'OTHER',
-        "routingBagEquivalent" = GREATEST(0.010, ROUND(("unitsPerCase" * "unitWeightKg") / 30.0, 3)),
-        "sellingEntity" = NULL,
-        "gstPercent" = COALESCE("gstPercent", 5.00)
-    WHERE "catalogStatus" = 'active'
-      AND ("routingClass" IS NULL OR "routingBagEquivalent" IS NULL);
-
-    UPDATE "Retailer"
-    SET "deliveryCity" = 'Indore'
-    WHERE "deliveryCity" IS NULL OR "deliveryCity" = '';
-  `);
 
   // 8. Assign ALL Real-World Retailers to Vikas Bhimke (9812345680)
   console.log("8. Assigning ALL Real-World Retailers to Vikas Bhimke (9812345680)...");

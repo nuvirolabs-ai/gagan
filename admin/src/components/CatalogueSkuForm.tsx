@@ -28,8 +28,6 @@ type Variant = {
 
 export const billingOptions = [
   { value: "LAXMI_TOOR", label: "Laxmi toor" },
-  { value: "padam_international", label: "Padam International" },
-  { value: "jain_traders", label: "Jain Traders" },
   { value: "INSTANT_MIX", label: "Instant mix" },
   { value: "OTHER", label: "Other" },
 ];
@@ -80,7 +78,7 @@ export default function CatalogueSkuForm({
   const [sellingPrice, setSellingPrice] = useState(initialPrice);
   const [rateBasis, setRateBasis] = useState<"case" | "quintal">(initialBasis);
   const [gstPercent, setGstPercent] = useState(variant?.gstPercent != null ? String(variant.gstPercent) : "5");
-  const initialBilling = variant?.sellingEntity || variant?.routingClass || "LAXMI_TOOR";
+  const initialBilling = variant?.routingClass || "OTHER";
   const [routingClass, setRoutingClass] = useState(initialBilling);
   const [routingBagEquivalent, setRoutingBagEquivalent] = useState(variant?.routingBagEquivalent != null ? String(variant.routingBagEquivalent) : "");
 
@@ -177,8 +175,7 @@ export default function CatalogueSkuForm({
       tiers: effectiveTiers,
       gstPercent: Number(gstPercent),
       routingClass: (routingClass === "padam_international" || routingClass === "jain_traders") ? null : routingClass,
-      sellingEntity: (routingClass === "padam_international" || routingClass === "jain_traders") ? routingClass : null,
-      ...(routingClass === "OTHER" ? { routingBagEquivalent: Number(routingBagEquivalent) || 1 } : {}),
+      ...(routingClass === "OTHER" ? { routingBagEquivalent: outerPack === "Bag" ? 1 : Number(routingBagEquivalent) } : {}),
       openingStockCases: openingStockCases === "" ? null : Number(openingStockCases),
       warehouseCode: warehouseCode.trim() || "WH-001",
       active,
@@ -572,7 +569,7 @@ export default function CatalogueSkuForm({
             </label>
           </div>
 
-          {routingClass === "OTHER" && (
+          {routingClass === "OTHER" && outerPack === "Box" && (
             <div style={{ marginTop: 12 }}>
               <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13, fontWeight: 600 }}>
                 <span>Bag equivalent</span>

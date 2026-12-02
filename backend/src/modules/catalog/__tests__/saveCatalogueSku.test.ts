@@ -263,37 +263,18 @@ describe("saveCatalogueSku", () => {
     expect(await prisma.auditEvent.count({ where: { subjectId: variant.id, action: "catalog.sku_saved" } })).toBe(1);
   });
 
-  it("saves billing rule as Padam International or Jain Traders sellingEntity, or OTHER routingClass", async () => {
-    const padamSku = await saveCatalogueSku(
-      await priced({
-        productName: `Padam Test ${run}`,
-        sellingEntity: "padam_international",
-        routingClass: null,
-      }),
-      actor
-    );
-    createdProductIds.push(padamSku.productId);
-    const padamVariant = await prisma.variant.findUniqueOrThrow({ where: { id: padamSku.variantId } });
-    expect(padamVariant.sellingEntity).toBe("padam_international");
-    expect(padamVariant.routingClass).toBeNull();
-
-    const jainSku = await saveCatalogueSku(
-      await priced({
-        productName: `Jain Test ${run}`,
-        sellingEntity: "jain_traders",
-        routingClass: null,
-      }),
-      actor
-    );
-    createdProductIds.push(jainSku.productId);
-    const jainVariant = await prisma.variant.findUniqueOrThrow({ where: { id: jainSku.variantId } });
-    expect(jainVariant.sellingEntity).toBe("jain_traders");
-    expect(jainVariant.routingClass).toBeNull();
+  it("rejects fixed companies and saves an eligible bag with a one-unit contribution", async () => {
+    for (const sellingEntity of ["padam_international", "jain_traders"]) {
+      await expect(saveCatalogueSku(await priced({ sellingEntity, routingClass: null }), actor))
+        .rejects.toMatchObject({ code: "dynamic_billing_rule_required" });
+    }
 
     const otherSku = await saveCatalogueSku(
       await priced({
         productName: `Other Test ${run}`,
+        outerPack: "Bag",
         routingClass: "OTHER",
+        routingBagEquivalent: 0.667,
       }),
       actor
     );

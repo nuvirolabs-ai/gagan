@@ -91,7 +91,7 @@ describe("Catalog commercial rate display", () => {
       packSize: "500", unit: "g", unitsPerCase: 12, outerPack: "Bag",
       purchaseRate: 450, listRate: 450, gstPercent: 5, active: true,
       tiers: [{ tierId: "gold", price: 450 }],
-      openingStockCases: 100, warehouseCode: "WH-001", routingClass: "LAXMI_TOOR",
+      openingStockCases: 100, warehouseCode: "WH-001", routingClass: "OTHER", routingBagEquivalent: 1,
     })));
     expect(mocks.createProduct).not.toHaveBeenCalled();
     expect(mocks.createAndPublishProduct).not.toHaveBeenCalled();

@@ -2,7 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../../lib/prisma";
 import { snapshot } from "../../modules/commercial/service";
-import { hasLaxmiCompanyMismatch } from "../../modules/orders/companySalesOrders";
+import { hasCompanyRoutingHandoffMismatch } from "../../modules/orders/companySalesOrders";
 
 export function createFleetRunsRouter() {
   const router = Router();
@@ -336,10 +336,10 @@ export function createFleetRunsRouter() {
           where: { id: { in: orderIds } },
           select: {
             commercialSnapshot: true,
-            items: { select: { variant: { select: { id: true, routingClass: true, product: { select: { name: true, sapMaterialId: true, catalogKey: true } } } } } },
+            items: { include: { variant: { include: { product: true } } } },
           },
         });
-        if (orders.some(order => hasLaxmiCompanyMismatch(snapshot(order.commercialSnapshot)?.routing, order.items.map(item => item.variant)))) {
+        if (orders.some(order => hasCompanyRoutingHandoffMismatch(snapshot(order.commercialSnapshot)?.routing, order.items))) {
           return res.status(409).json({ error: "order_routing_handoff_review_required" });
         }
       }

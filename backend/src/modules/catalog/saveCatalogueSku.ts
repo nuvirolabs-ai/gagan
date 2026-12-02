@@ -63,35 +63,19 @@ function imageState(imageUrl: string | null | undefined) {
 }
 
 function routing(input: CatalogueSkuInput) {
-  let routingClass = input.routingClass ?? null;
-  let sellingEntity = input.sellingEntity ?? null;
-
-  if (routingClass === "padam_international" || routingClass === "PADAM" || routingClass === "Padam") {
-    sellingEntity = "padam_international";
-    routingClass = null;
-  } else if (routingClass === "jain_traders" || routingClass === "JAIN" || routingClass === "Jain") {
-    sellingEntity = "jain_traders";
-    routingClass = null;
+  if (input.sellingEntity || (input.routingClass && !["LAXMI_TOOR", "INSTANT_MIX", "OTHER"].includes(input.routingClass))) {
+    throw new CatalogueSkuError("dynamic_billing_rule_required");
   }
 
-  if (sellingEntity) {
-    return { routingClass: null, routingBagEquivalent: null, sellingEntity };
+  const routingClass = input.routingClass ?? "OTHER";
+  if (routingClass !== "OTHER") {
+    return { routingClass, routingBagEquivalent: null, sellingEntity: null };
   }
-
-  if (routingClass === "OTHER") {
-    const bagEq = Number(input.routingBagEquivalent);
-    return {
-      routingClass: "OTHER",
-      routingBagEquivalent: Number.isFinite(bagEq) && bagEq > 0 ? bagEq : 1,
-      sellingEntity: null,
-    };
+  const routingBagEquivalent = input.outerPack === "Bag" ? 1 : Number(input.routingBagEquivalent);
+  if (!Number.isFinite(routingBagEquivalent) || routingBagEquivalent <= 0) {
+    throw new CatalogueSkuError("approved_bag_equivalent_required");
   }
-
-  return {
-    routingClass: routingClass || "LAXMI_TOOR",
-    routingBagEquivalent: null,
-    sellingEntity: null,
-  };
+  return { routingClass, routingBagEquivalent, sellingEntity: null };
 }
 
 async function tierPrices(tx: Prisma.TransactionClient, input: CatalogueSkuInput) {

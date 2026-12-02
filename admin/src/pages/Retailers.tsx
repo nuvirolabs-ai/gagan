@@ -15,6 +15,7 @@ export default function Retailers() {
   const [loading, setLoading] = useState(() => !cachedRetailers);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const activeRetailersMissingCity = retailers.filter(retailer => retailer.status === "active" && !retailer.deliveryCity?.trim());
   const [creating, setCreating] = useState(false);
   const [expandedHistoryRetailerId, setExpandedHistoryRetailerId] = useState<string | null>(null);
   const [history, setHistory] = useState<any[]>([]);
@@ -385,7 +386,7 @@ export default function Retailers() {
         name: form.name,
         phone: form.phone,
         shopAddress: form.shopAddress,
-        ...(form.deliveryCity.trim() ? { deliveryCity: form.deliveryCity.trim() } : {}),
+        deliveryCity: form.deliveryCity.trim(),
         tierId: form.tierId || tiers[0]?.id,
         creditLimit: Number(form.creditLimit) || 0,
       });
@@ -459,10 +460,12 @@ export default function Retailers() {
               </select>
             </div>
             <div className="field">
-              <label>Delivery city (routing input)</label>
+              <label>Verified delivery city</label>
               <input
                 value={form.deliveryCity}
-                placeholder="Use the verified destination city"
+                placeholder="City of the shop address"
+                minLength={2}
+                required
                 onChange={(e) => setForm({ ...form, deliveryCity: e.target.value })}
               />
             </div>
@@ -478,6 +481,21 @@ export default function Retailers() {
           </div>
           <button type="submit">Create retailer</button>
         </form>
+      )}
+
+      {activeRetailersMissingCity.length > 0 && (
+        <section className="card" aria-label="Active retailers missing a delivery city">
+          <h2 className="section-title">Delivery city required</h2>
+          <p className="small muted">Verify the city of the shop address so orders route to the correct billing company.</p>
+          <ul>
+            {activeRetailersMissingCity.map(retailer => (
+              <li key={retailer.id}>
+                <button type="button" className="link-button" onClick={() => openFullProfile(retailer.id)}>{retailer.name}</button>
+                {" · "}{retailer.shopAddress}
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
 
       {selectedIds.length > 0 && (
@@ -549,7 +567,9 @@ export default function Retailers() {
                   <td>
                     <div style={{ fontWeight: 600 }}>{r.name}</div>
                     <div className="muted small">{r.phone}</div>
-                    <div className="muted small">Delivery: {r.deliveryCity ?? "Not configured"}</div>
+                    {r.deliveryCity?.trim()
+                      ? <div className="muted small">Delivery: {r.deliveryCity}</div>
+                      : <div className="small" style={{ color: "var(--danger, #a31919)" }}>Verified delivery city required</div>}
                     {r.commercialStatus?.currentLabel ? <div className="muted small internal-status-inline">{r.commercialStatus.currentLabel}</div> : null}
                   </td>
                   <td>
@@ -609,7 +629,7 @@ export default function Retailers() {
                         Limit
                       </button>
                       <button className="sm secondary" onClick={() => changeDeliveryCity(r)}>
-                        City
+                        {r.deliveryCity?.trim() ? "City" : "Set delivery city"}
                       </button>
                       {canViewFieldHistory ? (
                         <button

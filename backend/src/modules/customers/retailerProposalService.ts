@@ -1244,6 +1244,7 @@ export class RetailerProposalService {
     proposalId: string;
     reviewerStaffId: string;
     tierId?: string;
+    verifiedDeliveryCity?: string;
     scopeStaffIds?: string[] | null;
   }) {
     const proposal = await this.prisma.retailerProposal.findUnique({
@@ -1259,6 +1260,9 @@ export class RetailerProposalService {
       throw new ProposalError("outside_reporting_scope", 403);
     }
 
+    const deliveryCity = proposal.deliveryCity?.trim() || input.verifiedDeliveryCity?.trim();
+    if (!deliveryCity || deliveryCity.length < 2 || deliveryCity.length > 120) throw new ProposalError("retailer_delivery_city_required", 409);
+
     const tierId = input.tierId ?? proposal.proposedTierId;
     if (!tierId) throw new ProposalError("tier_required", 400);
     const tier = await this.prisma.tier.findUnique({ where: { id: tierId }, select: { id: true } });
@@ -1273,7 +1277,10 @@ export class RetailerProposalService {
     const result = await this.prisma.$transaction(async (tx: Db) => {
       // Claim the decision before creating its customer. A losing transaction
       // cannot leave an approved customer behind a rejected/withdrawn proposal.
-      await decidePending(tx, proposal.id, { status: "approved" });
+      await decidePending(tx, proposal.id, {
+        status: "approved",
+        ...(!proposal.deliveryCity?.trim() ? { deliveryCity } : {}),
+      });
       const retailer = await tx.retailer.create({
         data: {
           name: proposal.businessName,
@@ -1286,7 +1293,7 @@ export class RetailerProposalService {
           tehsil: proposal.tehsil ?? null,
           district: proposal.district ?? null,
           state: proposal.state ?? null,
-          deliveryCity: proposal.deliveryCity?.trim() || null,
+          deliveryCity,
           phone: proposal.phone,
           telephone: proposal.telephone ?? null,
           transporter: proposal.transporter ?? null,

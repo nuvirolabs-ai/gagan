@@ -44,10 +44,13 @@ export class RatingService {
   ) {
     const now = input.now ?? new Date();
     return prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT 1 FROM "Retailer" WHERE "id" = ${retailerId} FOR UPDATE`;
+      const [retailer] = await tx.$queryRaw<{ deliveryCity: string | null }[]>`
+        SELECT "deliveryCity" FROM "Retailer" WHERE "id" = ${retailerId} FOR UPDATE
+      `;
       const profile = await tx.creditProfile.findUnique({ where: { retailerId } });
       if (!profile) throw new RatingServiceError("credit_profile_not_found", 404);
       if (profile.kycVerifiedAt) throw new RatingServiceError("kyc_already_verified", 409);
+      if ((retailer?.deliveryCity?.trim().length ?? 0) < 2) throw new RatingServiceError("retailer_delivery_city_required", 409);
       const updated = await tx.creditProfile.update({
         where: { retailerId },
         data: {

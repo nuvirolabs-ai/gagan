@@ -3,9 +3,9 @@ import { calculateCommercialQuote } from "../../lib/commercialQuote";
 import { asJson, commercialRouting, snapshot } from "../commercial/service";
 import { evaluateDynamicSchemesForOrder } from "../schemes/dynamicSchemeEngine";
 import { isRiceCategoryOrName } from "../schemes/riceScheme";
-import { configuredRoutingClass, instantMixSaleUnit } from "../commercial/routing";
+import { configuredRoutingClass } from "../commercial/routing";
 import {
-  CompanySalesOrderError, createCompanySalesOrders, hasStaleLaxmiRouting,
+  CompanySalesOrderError, createCompanySalesOrders, needsCompanyRoutingReview,
   promotionCompany, promotionLine, promotionOrderItem,
 } from "./companySalesOrders";
 
@@ -45,17 +45,12 @@ export async function prepareCompanyOrder(
     throw new CompanySalesOrderError("invalid_order_amendment_items");
   }
   const quantityChanged = paid.some(item => quantities.has(item.id) && quantities.get(item.id) !== item.qtyOrdered);
-  const staleLaxmi = hasStaleLaxmiRouting(accepted.routing, paid.map(item => item.variant));
-  const staleMix = order.status === "placed" && accepted.routing?.destination === "OUTSIDE_INDORE"
-    && Array.isArray(accepted.routing.lines)
-    && accepted.routing.lines.some(line => line.contributionBasis === "INSTANT_MIX_KG_DIV_5"
-      && paid.some(({ variant }) => variant.id === line.variantId
-        && configuredRoutingClass(variant) === "INSTANT_MIX" && instantMixSaleUnit(variant) === "pack"));
-  if (!quantityChanged && !staleLaxmi && !staleMix && order.companySalesOrders.length) {
+  const routingNeedsReview = needsCompanyRoutingReview(accepted.routing!, paid);
+  if (!quantityChanged && !routingNeedsReview && order.companySalesOrders.length) {
     if (edit?.remarks !== undefined) await tx.order.update({ where: { id }, data: { remarks: edit.remarks } });
     return;
   }
-  if (order._count.invoices || order.sapSalesOrderId || order.sapDocEntry !== null || order.sapDocNum !== null ||
+  if ((order.status !== "placed" && order.status !== "confirmed") || order._count.invoices || order.sapSalesOrderId || order.sapDocEntry !== null || order.sapDocNum !== null ||
       order.companySalesOrders.some(document => document.dispatchedAt || document.sapSalesOrderId ||
         document.sapDocEntry !== null || document.sapDocNum !== null) ||
       await tx.sapOutbox.count({

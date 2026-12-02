@@ -52,6 +52,7 @@ router.get("/retailers", async (_req, res) => {
       phone: true,
       shopAddress: true,
       deliveryCity: true,
+      status: true,
       creditLimit: true,
       currentBalance: true,
       overdueAmount: true,
@@ -77,6 +78,7 @@ router.get("/retailers", async (_req, res) => {
       phone: r.phone,
       shopAddress: r.shopAddress,
       deliveryCity: r.deliveryCity,
+      status: r.status,
       tier: { id: r.tier.id, name: r.tier.name },
       internalSegment: r.internalSegment,
       salesRep: r.salesRep ? { id: r.salesRep.id, name: r.salesRep.name } : null,
@@ -104,11 +106,13 @@ router.get("/retailers/:id", async (req, res) => {
   res.json({ retailer, commercialStatus });
 });
 
+const verifiedDeliveryCity = z.string().trim().min(2).max(120);
+
 const createSchema = z.object({
   name: z.string().min(1),
   phone: z.string().min(10).max(15),
   shopAddress: z.string().min(1),
-  deliveryCity: z.string().trim().min(2).max(120).optional(),
+  deliveryCity: verifiedDeliveryCity,
   tierId: z.string(),
   creditLimit: z.number().min(0).default(0),
   salesRepId: z.string().optional(),
@@ -174,7 +178,7 @@ router.post("/retailers/:id/internal-segment", async (req, res) => {
 // Routing geography is explicit operational data. It is intentionally kept
 // separate from shopAddress so the quote engine never parses free text.
 router.post("/retailers/:id/delivery-city", async (req, res) => {
-  const parsed = z.object({ deliveryCity: z.string().trim().min(2).max(120) }).safeParse(req.body);
+  const parsed = z.object({ deliveryCity: verifiedDeliveryCity }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid delivery city" });
   const retailer = await prisma.retailer.update({ where: { id: req.params.id }, data: { deliveryCity: parsed.data.deliveryCity } });
   res.json({ retailer });
@@ -528,7 +532,7 @@ router.put("/retailers/:id/full-profile", async (req: AdminRequest, res) => {
       shopAddress: z.string().trim().min(3).optional(),
       addressLine2: z.string().trim().nullable().optional(),
       beatName: z.string().trim().nullable().optional(),
-      deliveryCity: z.string().trim().nullable().optional(),
+      deliveryCity: verifiedDeliveryCity.optional(),
       pincode: z.string().trim().nullable().optional(),
       tehsil: z.string().trim().nullable().optional(),
       district: z.string().trim().nullable().optional(),
@@ -654,22 +658,28 @@ router.post("/retailers/:id/kyc-decision", async (req: AdminRequest, res) => {
 
     const newStatus = parsed.data.decision === "approve" ? "approved" : "rejected";
 
-    const [updatedCase] = await prisma.$transaction([
-      prisma.kycCase.update({
+    const updatedCase = await prisma.$transaction(async tx => {
+      if (parsed.data.decision === "approve") {
+        const [retailer] = await tx.$queryRaw<{ deliveryCity: string | null }[]>`
+          SELECT "deliveryCity" FROM "Retailer" WHERE id = ${req.params.id} FOR UPDATE
+        `;
+        if (!verifiedDeliveryCity.safeParse(retailer?.deliveryCity).success) return null;
+      }
+      const result = await tx.kycCase.update({
         where: { id: kycCase.id },
         data: {
           status: newStatus,
           reviewedAt: new Date(),
-          rejectionReason: parsed.data.decision === "reject" ? parsed.data.reason : null,
+          rejectionReason: newStatus === "rejected" ? parsed.data.reason : null,
         },
-      }),
-      prisma.retailer.update({
+      });
+      await tx.retailer.update({
         where: { id: req.params.id },
-        data: {
-          status: parsed.data.decision === "approve" ? "active" : "pending_kyc",
-        },
-      }),
-    ]);
+        data: { status: parsed.data.decision === "approve" ? "active" : "pending_kyc" },
+      });
+      return result;
+    });
+    if (!updatedCase) return res.status(409).json({ error: "retailer_delivery_city_required", details: { retailerId: req.params.id } });
 
     res.json({ ok: true, kycCase: updatedCase, message: `KYC ${newStatus} successfully` });
   } catch (err) {

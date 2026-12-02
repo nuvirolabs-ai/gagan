@@ -171,6 +171,14 @@ export class KycService {
         throw new KycServiceError("invalid_transition", 409, { status: current.status });
       }
       const nextStatus = input.decision === KycReviewDecision.approved ? KycCaseStatus.approved : KycCaseStatus.rejected;
+      if (nextStatus === KycCaseStatus.approved) {
+        const [retailer] = await tx.$queryRaw<{ deliveryCity: string | null }[]>`
+          SELECT "deliveryCity" FROM "Retailer" WHERE id = ${current.retailerId} FOR UPDATE
+        `;
+        if ((retailer?.deliveryCity?.trim().length ?? 0) < 2) {
+          throw new KycServiceError("retailer_delivery_city_required", 409, { retailerId: current.retailerId });
+        }
+      }
       const updated = await tx.kycCase.updateMany({
         where: { id: caseId, status: { in: [KycCaseStatus.submitted, KycCaseStatus.in_review] } },
         data: { status: nextStatus, reviewedAt: new Date(), reviewedByStaffId: input.staffId, rejectionReason: nextStatus === KycCaseStatus.rejected ? reason : null },

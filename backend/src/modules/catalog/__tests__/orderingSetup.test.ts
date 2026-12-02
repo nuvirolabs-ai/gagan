@@ -105,13 +105,15 @@ describe("per-pack ordering setup", () => {
     expect((await prisma.variant.findUniqueOrThrow({ where: { id: ids.sibling } })).gstPendingOrderAllowed).toBe(false);
   });
 
-  it("blocks an active-pack edit when stock verification expires without changing prices", async () => {
+  it("accepts an active-pack billing edit with infinite inventory and rejects a fixed company", async () => {
     await prisma.inventorySnapshot.updateMany({ where: { productId: ids.product }, data: { syncedAt: new Date(Date.now() - 2 * 60 * 60 * 1000) } });
     const state = await getOrderingSetup(ids.selected);
-    expect(state.inventory?.status).toBe("stale");
-    await expect(enableOrdering(ids.selected, state.revision, { ...baseValues, prices: baseValues.prices.map(price => ({ ...price, rate: "7000" })) }, actor)).rejects.toMatchObject({ code: "setup_blocked" });
-    expect((await prisma.priceList.findUniqueOrThrow({ where: { tierId_variantId: { tierId: ids.tier, variantId: ids.selected } } })).price.toString()).toBe("4800");
-    await prisma.inventorySnapshot.updateMany({ where: { productId: ids.product }, data: { syncedAt: new Date() } });
+    expect(state.inventory).toMatchObject({ source: "infinite_manufacturer", status: "available" });
+    await expect(enableOrdering(ids.selected, state.revision, {
+      ...baseValues, routingClass: null, sellingEntity: "jain_traders",
+    }, actor)).rejects.toMatchObject({ code: "setup_blocked" });
+    const updated = await enableOrdering(ids.selected, state.revision, baseValues, actor);
+    expect(updated.pack.status).toBe("active");
   });
 
   it("keeps the existing Commercial edit path on the same managed-pack safeguards", async () => {
@@ -149,14 +151,13 @@ describe("per-pack ordering setup", () => {
     expect(await prisma.auditEvent.count({ where: { subjectId: ids.selected, action: "catalog.ordering_setup_changed" } })).toBe(beforeCount + 1);
   });
 
-  it("blocks activation when the authorised inventory link is missing", async () => {
+  it("keeps the billing setup usable without a physical stock snapshot", async () => {
     await prisma.inventorySnapshot.deleteMany({ where: { productId: ids.product } });
     const state = await getOrderingSetup(ids.selected);
-    expect(state.inventory).toBeNull();
-    expect(state.blockers).toContain("Waiting for inventory. Use the authorised inventory import or refresh.");
+    expect(state.inventory).toMatchObject({ source: "infinite_manufacturer", status: "available" });
     const saved = await saveOrderingDraft(ids.selected, state.revision, baseValues, actor);
     expect(saved.hasDraft).toBe(true);
-    expect(saved.blockers).toContain("Waiting for inventory. Use the authorised inventory import or refresh.");
-    await expect(enableOrdering(ids.selected, saved.revision, baseValues, actor)).rejects.toMatchObject({ code: "setup_blocked" });
+    await expect(enableOrdering(ids.selected, saved.revision, baseValues, actor))
+      .resolves.toMatchObject({ pack: { status: "active" } });
   });
 });

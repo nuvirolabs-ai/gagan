@@ -8,7 +8,7 @@ type Values = { gstPercent: string | null; sellingEntity: string | null; routing
 type Setup = {
   revision: string;
   product: { name: string };
-  pack: { id: string; label: string; unitWeightKg: number; unitsPerCase: number; caseWeightKg: number; status: string };
+  pack: { id: string; label: string; unitWeightKg: number; unitsPerCase: number; caseWeightKg: number; status: string; routingBag?: boolean };
   tiers: { id: string; name: string }[];
   inventory: { warehouseCode: string; available: number; status: string; source: string; syncedAt: string } | null;
   values: Values;
@@ -91,9 +91,8 @@ export default function OrderingSetupPanel({ variantId, onClose, onSaved }: { va
   const liveBlockers = [...staticBlockers];
   if (setup && values) {
     if (values.gstPercent === null && !setup.gstPendingException) liveBlockers.push("Select an approved GST rate.");
-    if (!values.routingClass && !values.sellingEntity) liveBlockers.push("Select the approved billing rule.");
-    if (values.routingClass && values.sellingEntity) liveBlockers.push("Dynamic routing cannot also have a fixed selling company.");
-    if (values.routingClass === "OTHER" && (!values.routingBagEquivalent || Number(values.routingBagEquivalent) <= 0)) liveBlockers.push("Enter the approved bag equivalent for Other routing.");
+    if (!values.routingClass || values.sellingEntity) liveBlockers.push("Select a dynamic Jain/Padam billing rule.");
+    if (values.routingClass === "OTHER" && !setup.pack.routingBag && (!values.routingBagEquivalent || Number(values.routingBagEquivalent) <= 0)) liveBlockers.push("Enter the approved bag equivalent for Other routing.");
     if (values.routingClass !== "OTHER" && values.routingBagEquivalent !== null) liveBlockers.push("Remove the bag equivalent for this routing rule.");
     if (!setup.tiers.length || setup.tiers.some(tier => !values.prices.some(price => price.tierId === tier.id && Number(price.rate) > 0))) liveBlockers.push("Set a positive rate for each applicable price tier.");
   }
@@ -146,8 +145,8 @@ export default function OrderingSetupPanel({ variantId, onClose, onSaved }: { va
             <Link className="ordering-stock-link" to={INVENTORY_IMPORT_ROUTE}>Open inventory import</Link>
           </details>
           <details id="ordering-billing" open={sectionOpen("billing")}><summary>Billing rule <span>{billingLabel(values)}</span></summary>
-            <label>Approved allocation rule<select value={values.routingClass ? `route:${values.routingClass}` : values.sellingEntity ? `company:${values.sellingEntity}` : ""} onChange={event => { const [kind, value] = event.target.value.split(":"); setValues({ ...values, routingClass: kind === "route" ? value : null, sellingEntity: kind === "company" ? value : null, routingBagEquivalent: kind === "route" && value === "OTHER" ? values.routingBagEquivalent : null }); }}><option value="">Select approved rule</option><option value="route:LAXMI_TOOR">Dynamic Jain/Padam — Laxmi Toor</option><option value="route:INSTANT_MIX">Dynamic Jain/Padam — Instant Mix</option><option value="route:OTHER">Dynamic Jain/Padam — Other approved product</option><option value="company:jain_traders">Fixed Jain Traders</option><option value="company:padam_international">Fixed Padam International</option></select></label>
-            {values.routingClass === "OTHER" && <label>Approved bag equivalent per case<input type="number" min="0.001" step="0.001" value={values.routingBagEquivalent ?? ""} onChange={event => setValues({ ...values, routingBagEquivalent: event.target.value || null })} /></label>}
+            <label>Approved allocation rule<select value={values.routingClass ? `route:${values.routingClass}` : values.sellingEntity ? `company:${values.sellingEntity}` : ""} onChange={event => { const [kind, value] = event.target.value.split(":"); setValues({ ...values, routingClass: kind === "route" ? value : null, sellingEntity: kind === "company" ? value : null, routingBagEquivalent: kind === "route" && value === "OTHER" ? values.routingBagEquivalent : null }); }}><option value="">Select approved rule</option><option value="route:LAXMI_TOOR">Dynamic Jain/Padam — Laxmi Toor</option><option value="route:INSTANT_MIX">Dynamic Jain/Padam — Instant Mix</option><option value="route:OTHER">Dynamic Jain/Padam — Other approved product</option></select></label>
+            {values.routingClass === "OTHER" && !setup.pack.routingBag && <label>Approved bag equivalent per case<input type="number" min="0.001" step="0.001" value={values.routingBagEquivalent ?? ""} onChange={event => setValues({ ...values, routingBagEquivalent: event.target.value || null })} /></label>}
             <p className="muted small">Select only a rule already approved for this pack. Dynamic routing chooses the company at order time.</p>
           </details>
         </div>

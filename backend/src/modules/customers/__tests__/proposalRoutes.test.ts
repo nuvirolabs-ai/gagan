@@ -69,7 +69,7 @@ describe("pending retailer demand routes", () => {
 
     const converted = await request(app)
       .post("/rep/retailer-proposal-order-intents/intent-1/convert")
-      .send({ commercial: { quoteId: "quote-1", revision: 1 } });
+      .send({ commercial: { quoteId: "quote-1", revision: 1 }, dispatchDate: "2027-01-15" });
     expect(converted.status).toBe(201);
     expect(converted.body).toMatchObject({
       order: { id: "order-1" },
@@ -81,6 +81,7 @@ describe("pending retailer demand routes", () => {
       intentId: "intent-1",
       salespersonId: "staff-1",
       commercial: { quoteId: "quote-1", revision: 1 },
+      delivery: { dispatchDate: "2027-01-15", remarks: undefined, transportName: undefined },
     });
   });
 });

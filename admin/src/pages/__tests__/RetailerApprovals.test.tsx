@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import RetailerApprovals from "../RetailerApprovals";
+import { api } from "../../api";
 
 const { approveRetailerProposal, rejectRetailerProposal } = vi.hoisted(() => ({
   approveRetailerProposal: vi.fn().mockResolvedValue({}),
@@ -8,6 +9,7 @@ const { approveRetailerProposal, rejectRetailerProposal } = vi.hoisted(() => ({
 }));
 
 vi.mock("../../api", () => ({
+  ApiError: Error,
   api: {
     retailerProposals: vi.fn().mockResolvedValue({
       proposals: [
@@ -17,6 +19,7 @@ vi.mock("../../api", () => ({
           ownerName: "Suresh",
           phone: "9812345678",
           shopAddress: "44 Market Road, Pune",
+          deliveryCity: "Pune",
           latitude: "18.5167000",
           longitude: "73.8562000",
           notes: "Buys weekly",
@@ -54,7 +57,7 @@ describe("New retailer approvals", () => {
     render(<RetailerApprovals />);
     fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
     await waitFor(() =>
-      expect(approveRetailerProposal).toHaveBeenCalledWith("proposal-1", undefined)
+      expect(approveRetailerProposal).toHaveBeenCalledWith("proposal-1", undefined, undefined)
     );
     expect(
       await screen.findByText(/It starts at pending KYC/)
@@ -67,7 +70,7 @@ describe("New retailer approvals", () => {
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "tier-1" } });
     fireEvent.click(screen.getByRole("button", { name: "Approve" }));
     await waitFor(() =>
-      expect(approveRetailerProposal).toHaveBeenCalledWith("proposal-1", "tier-1")
+      expect(approveRetailerProposal).toHaveBeenCalledWith("proposal-1", "tier-1", undefined)
     );
   });
 
@@ -125,10 +128,23 @@ describe("New retailer approvals", () => {
     expect(await screen.findByText("New Bharat Kirana")).toBeInTheDocument();
   });
 
+  it("lets the reviewer verify a missing shop city while approving an older proposal", async () => {
+    vi.mocked(api.retailerProposals).mockResolvedValueOnce({ proposals: [{
+      id: "legacy", businessName: "Older Store", shopAddress: "Main Market, Dewas", status: "pending",
+    }] });
+    render(<RetailerApprovals />);
+    fireEvent.click(await screen.findByRole("button", { name: "Verify delivery city" }));
+    const approval = screen.getByRole("button", { name: "Approve Store" });
+    expect(approval).toBeDisabled();
+    fireEvent.change(screen.getByRole("textbox", { name: "Verified city of the shop address" }), { target: { value: "Dewas" } });
+    fireEvent.click(approval);
+    await waitFor(() => expect(approveRetailerProposal).toHaveBeenCalledWith("legacy", undefined, "Dewas"));
+  });
+
   it("supports one-click batch approval for all visible pending stores", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<RetailerApprovals />);
-    const batchButton = await screen.findByRole("button", { name: /Batch Approve All Visible/ });
+    const batchButton = await screen.findByRole("button", { name: /Batch Approve Ready Stores/ });
     expect(batchButton).toBeInTheDocument();
     fireEvent.click(batchButton);
 

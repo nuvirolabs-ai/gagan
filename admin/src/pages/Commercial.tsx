@@ -653,25 +653,18 @@ export default function Commercial() {
                     ))}
                   </select>
                 </label>
-                <label>Legacy company (used only when routing is not configured)
-                  <select name="sellingEntity">
-                    <option value="">Dynamic routing chooses company</option>
-                    <option value="jain_traders">Jain Traders</option>
-                    <option value="padam_international">Padam International</option>
-                  </select>
-                </label>
                 <label>Routing class
-                  <select name="routingClass">
-                    <option value="">Not configured</option>
+                  <select name="routingClass" required>
+                    <option value="">Select routing class</option>
                     <option value="LAXMI_TOOR">Laxmi Toor Dal</option>
                     <option value="INSTANT_MIX">Instant Mix</option>
                     <option value="OTHER">Other eligible product</option>
                   </select>
                 </label>
                 <label>Approved routing-bag equivalent per ordered case
-                  <input name="routingBagEquivalent" type="number" min="0" step="0.001" placeholder="Use 1 for BAG; required for OTHER; leave blank for Instant Mix" />
+                  <input name="routingBagEquivalent" type="number" min="0" step="0.001" placeholder="Required for other products sold in units other than bags" />
                 </label>
-                <p className="small muted">Instant Mix uses the approved fixed conversion of ordered KG ÷ 5; it does not use a manually entered bag equivalent.</p>
+                <p className="small muted">Each full Instant Mix pack counts once. Loose Instant Mix counts as ordered kg ÷ 5.</p>
                 <label>Tier
                   <select name="tierId">
                     {data.tiers.map((t: Row) => <option value={t.id} key={t.id}>{t.name}</option>)}

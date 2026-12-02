@@ -66,7 +66,13 @@ company is allowed if a resolved entity lacks an approved mapping.
   per-line Jain/Padam attribution rather than inventing a second order engine.
 - Store routing explanation inside the existing commercial snapshot so quote,
   order, invoice and mock SAP paths use one historical decision.
-- Opt a cart into routing only when at least one selected SKU has explicit
-  routing metadata; preserve established legacy unconfigured-cart behavior.
+- All managed catalogue orders and orders involving a former fixed seller use
+  one allocation. A former fixed seller cannot change the Indore override or
+  the five-unit calculation. Completely unconfigured historical catalog rows
+  still use the legacy path.
+- For an approved master bag, the physical quantity takes precedence over old
+  weight-derived equivalents. Non-bag amounts still use approved SKU data.
+- Refresh affected pre-fulfilment orders through the audited amendment. Orders
+  that already reached a handoff require a review before downstream processing.
 - Treat a missing destination/classification/conversion as a structured
   recoverable error, never as an inferred seller.

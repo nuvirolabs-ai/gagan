@@ -1,3 +1,4 @@
+import { isRoutingBag } from "./routing";
 import { Router, Request, Response, NextFunction } from "express";
 import { z } from "zod";
 import { Prisma, CommercialStatusCode } from "@prisma/client";
@@ -689,9 +690,6 @@ router.get("/admin/commercial/retailers/:id/outstanding", requireAdminIdentity, 
 });
 router.put("/admin/commercial/skus/:id",requireAdmin,async(req:AdminRequest,res)=>{
   const body=z.object({
-    // Legacy static ownership remains available for old catalog rows. When a
-    // routing class is configured, the quote engine is authoritative for the
-    // actual company assigned to the line.
     sellingEntity:entity.nullable().optional(),
     gstPercent:gst,
     tierId:z.string(),
@@ -705,20 +703,11 @@ router.put("/admin/commercial/skus/:id",requireAdmin,async(req:AdminRequest,res)
     routingClass:value.routingClass ?? null,
     routingBagEquivalent:value.routingBagEquivalent ?? null,
   })).superRefine((value,ctx)=>{
-    if (value.routingClass === "OTHER" && (!value.routingBagEquivalent || Number(value.routingBagEquivalent) <= 0)) {
-      ctx.addIssue({code:z.ZodIssueCode.custom,path:["routingBagEquivalent"],message:"OTHER requires a positive approved bag equivalent"});
-    }
     if (value.routingClass === "LAXMI_TOOR" && value.routingBagEquivalent !== null) {
       ctx.addIssue({code:z.ZodIssueCode.custom,path:["routingBagEquivalent"],message:"LAXMI_TOOR does not use a bag equivalent"});
     }
     if (value.routingClass === "INSTANT_MIX" && value.routingBagEquivalent !== null) {
       ctx.addIssue({code:z.ZodIssueCode.custom,path:["routingBagEquivalent"],message:"Instant Mix uses the product's sale unit. Leave bag equivalent blank."});
-    }
-    if (!value.routingClass && value.routingBagEquivalent !== null) {
-      ctx.addIssue({code:z.ZodIssueCode.custom,path:["routingClass"],message:"Routing class is required for a bag equivalent"});
-    }
-    if (!value.sellingEntity && !value.routingClass) {
-      ctx.addIssue({code:z.ZodIssueCode.custom,path:["sellingEntity"],message:"Choose a legacy company or configure a routing class"});
     }
   }).parse({
     ...req.body,
@@ -726,7 +715,17 @@ router.put("/admin/commercial/skus/:id",requireAdmin,async(req:AdminRequest,res)
     routingClass: req.body.routingClass || null,
     routingBagEquivalent: req.body.routingBagEquivalent || null,
   });
-  const managed = await prisma.variant.findUnique({ where: { id: req.params.id }, select: { catalogKey: true } });
+  if (body.sellingEntity || !body.routingClass) {
+    return res.status(400).json({ error: "dynamic_billing_rule_required" });
+  }
+  const managed = await prisma.variant.findUnique({
+    where: { id: req.params.id }, select: { catalogKey: true, catalogIdentityMasterPack: true },
+  });
+  if (!managed) return res.status(404).json({ error: "variant_not_found" });
+  if (body.routingClass === "OTHER") {
+    if (isRoutingBag(managed.catalogIdentityMasterPack)) body.routingBagEquivalent = "1.000";
+    else if (!body.routingBagEquivalent) return res.status(400).json({ error: "approved_bag_equivalent_required" });
+  }
   if (managed?.catalogKey) {
     try {
       const setup = await getOrderingSetup(req.params.id);

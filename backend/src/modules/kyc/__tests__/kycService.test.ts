@@ -27,7 +27,7 @@ beforeAll(async () => {
   const tier = await prisma.tier.create({ data: { id: ids.tier, name: ids.tier, paymentTermDays: 15 } });
   const rep = await prisma.salesRep.create({ data: { id: ids.rep, name: "KYC Rep", phone: `91${run}01` } });
   await prisma.staffUser.create({ data: { id: ids.staff, name: "KYC Staff", phone: `91${run}02`, email: `${run}@kyc.test`, salesRepId: rep.id } });
-  await prisma.retailer.create({ data: { id: ids.retailer, name: "KYC Retailer", shopAddress: "Test Road", phone: `91${run}03`, tierId: tier.id, salesRepId: rep.id } });
+  await prisma.retailer.create({ data: { id: ids.retailer, name: "KYC Retailer", shopAddress: "Test Road", deliveryCity: "Indore", phone: `91${run}03`, tierId: tier.id, salesRepId: rep.id } });
   await prisma.creditProfile.create({ data: { retailerId: ids.retailer, accountCreatedAt: new Date() } });
   service = new KycService({ storage: new FakeStorage() });
 });

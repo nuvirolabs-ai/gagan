@@ -29,6 +29,7 @@ export default function RetailerApprovals() {
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [cityByProposal, setCityByProposal] = useState<Record<string, string>>({});
   const [selectedProposal, setSelectedProposal] = useState<any | null>(null);
 
   // New UX: Salesperson filter, search, tutorial toggle, and batch action
@@ -106,9 +107,9 @@ export default function RetailerApprovals() {
     );
   }, [filteredProposals]);
 
-  const approve = async (id: string) => {
+  const approve = async (id: string, verifiedDeliveryCity?: string) => {
     try {
-      const res = await api.approveRetailerProposal(id, tierId || undefined);
+      const res = await api.approveRetailerProposal(id, tierId || undefined, verifiedDeliveryCity);
       const convertedOrders = Array.isArray(res?.convertedOrders) ? res.convertedOrders : [];
       const convertedCount = convertedOrders.length;
       const orderRefs = convertedOrders
@@ -150,8 +151,9 @@ export default function RetailerApprovals() {
     }
   };
 
+  const readyProposals = filteredProposals.filter(p => p.status === "pending" && p.deliveryCity?.trim());
   const batchApproveAll = async () => {
-    const pendingList = filteredProposals.filter((p) => p.status === "pending");
+    const pendingList = readyProposals;
     if (pendingList.length === 0) return;
     if (
       !window.confirm(
@@ -452,7 +454,7 @@ export default function RetailerApprovals() {
                 placeholder="Already served under another account"
               />
             </div>
-            {filteredProposals.length > 0 && (
+            {readyProposals.length > 0 && (
               <div className="field" style={{ display: "flex", alignItems: "flex-end" }}>
                 <button
                   type="button"
@@ -461,7 +463,7 @@ export default function RetailerApprovals() {
                   onClick={() => void batchApproveAll()}
                   disabled={batchBusy}
                 >
-                  {batchBusy ? "Approving cluster…" : `✓ Batch Approve All Visible (${filteredProposals.length})`}
+                  {batchBusy ? "Approving cluster…" : `Batch Approve Ready Stores (${readyProposals.length})`}
                 </button>
               </div>
             )}
@@ -555,9 +557,9 @@ export default function RetailerApprovals() {
                   <td>
                     {proposal.status === "pending" ? (
                       <div className="row" style={{ gap: 6 }} onClick={(e) => e.stopPropagation()}>
-                        <button className="sm" onClick={() => void approve(proposal.id)}>
-                          Approve
-                        </button>
+                        {proposal.deliveryCity?.trim()
+                          ? <button className="sm" onClick={() => void approve(proposal.id)}>Approve</button>
+                          : <button className="sm secondary" onClick={() => setSelectedProposal(proposal)}>Verify delivery city</button>}
                         <button className="sm danger" onClick={() => void reject(proposal.id)}>
                           Reject
                         </button>
@@ -587,7 +589,18 @@ export default function RetailerApprovals() {
               </span>
               {selectedProposal.status === "pending" && (
                 <div style={{ display: "flex", gap: 6 }}>
-                  <button className="sm" onClick={() => void approve(selectedProposal.id)}>
+                  {!selectedProposal.deliveryCity?.trim() && (
+                    <input
+                      aria-label="Verified city of the shop address"
+                      placeholder="Verified shop city"
+                      value={cityByProposal[selectedProposal.id] ?? ""}
+                      maxLength={120}
+                      onChange={event => setCityByProposal(current => ({ ...current, [selectedProposal.id]: event.target.value }))}
+                    />
+                  )}
+                  <button className="sm"
+                    disabled={!selectedProposal.deliveryCity?.trim() && (cityByProposal[selectedProposal.id]?.trim().length ?? 0) < 2}
+                    onClick={() => void approve(selectedProposal.id, cityByProposal[selectedProposal.id]?.trim())}>
                     Approve Store
                   </button>
                   <button className="sm danger" onClick={() => void reject(selectedProposal.id)}>

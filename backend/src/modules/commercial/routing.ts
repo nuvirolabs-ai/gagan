@@ -5,6 +5,10 @@ export type RoutingLineClass = RoutingClass | "FIXED_ENTITY";
 export type RoutingEntity = "jain_traders" | "padam_international";
 export type InstantMixSaleUnit = "pack" | "kg";
 
+export function isRoutingBag(masterPack: string | null | undefined) {
+  return /\bbags?\b/i.test(masterPack ?? "");
+}
+
 export function instantMixSaleUnit(variant: {
   catalogIdentityMasterPack?: string | null;
   unitsPerCase: number;
@@ -47,7 +51,7 @@ export interface SalesOrderRoutingInputLine {
   variantId: string;
   quantity: number;
   routingClass: string | null;
-  fixedEntity?: RoutingEntity | null;
+  masterPack?: string | null;
   routingBagEquivalent: string | Prisma.Decimal | null;
   caseWeightKg: string | Prisma.Decimal;
   instantMixSaleUnit?: InstantMixSaleUnit;
@@ -64,7 +68,7 @@ export interface SalesOrderRoutingLine {
 }
 
 export interface SalesOrderRoutingPlan {
-  ruleVersion: "jain-padam-v2" | "jain-padam-v3";
+  ruleVersion: "jain-padam-v2" | "jain-padam-v3" | "jain-padam-v4";
   destinationCity: string;
   destination: "INDORE_CITY" | "OUTSIDE_INDORE";
   threshold: { value: "5.00"; unit: "bags" };
@@ -106,16 +110,6 @@ function routingClass(value: string | null): RoutingClass {
   return value;
 }
 
-function classifyInputLine(line: SalesOrderRoutingInputLine): { routingClass: RoutingLineClass; fixedEntity: RoutingEntity | null } {
-  if (!line.routingClass) {
-    if (line.fixedEntity === "jain_traders" || line.fixedEntity === "padam_international") {
-      return { routingClass: "FIXED_ENTITY", fixedEntity: line.fixedEntity };
-    }
-    throw new RoutingPolicyError("ROUTING_CLASS_REQUIRED", { variantId: line.variantId });
-  }
-  return { routingClass: routingClass(line.routingClass), fixedEntity: null };
-}
-
 type RoutingContribution = {
   bags: Prisma.Decimal | null;
   orderedKg: Prisma.Decimal | null;
@@ -130,7 +124,7 @@ function contributionForLine(line: SalesOrderRoutingInputLine, klass: RoutingLin
     });
   }
 
-  if (klass === "LAXMI_TOOR" || klass === "FIXED_ENTITY") {
+  if (klass === "LAXMI_TOOR") {
     return { bags: null, orderedKg: null, basis: "NOT_APPLICABLE" };
   }
 
@@ -156,9 +150,11 @@ function contributionForLine(line: SalesOrderRoutingInputLine, klass: RoutingLin
     };
   }
 
-  // OTHER products must carry an explicit approved contribution from the
-  // product master. An approved BAG is represented by 1.000 per ordered
-  // sellable case/unit; other UOMs must provide their reviewed equivalent.
+  if (isRoutingBag(line.masterPack)) {
+    return { bags: new Prisma.Decimal(line.quantity), orderedKg: null, basis: "EXPLICIT_ROUTING_BAG_EQUIVALENT" };
+  }
+
+  // Non-bag sale units use the reviewed equivalent from the product master.
   if (line.routingBagEquivalent === null || line.routingBagEquivalent === undefined) {
     throw new RoutingPolicyError("ROUTING_DATA_NOT_READY", {
       variantId: line.variantId,
@@ -191,7 +187,10 @@ export function resolveSalesOrderAllocation(input: {
   if (!input.lines.length) throw new RoutingPolicyError("ROUTING_DATA_NOT_READY", { reason: "empty_order" });
   const destination = normalizeCity(input.destinationCity);
   const classified = input.lines
-    .map((line) => ({ ...line, ...classifyInputLine(line) }))
+    .map(line => {
+      if (!line.routingClass) throw new RoutingPolicyError("ROUTING_CLASS_REQUIRED", { variantId: line.variantId });
+      return { ...line, routingClass: routingClass(line.routingClass) };
+    })
     .sort((a, b) => a.variantId.localeCompare(b.variantId));
 
   // The fixed Instant Mix rule is a product-master contract, not something
@@ -210,7 +209,7 @@ export function resolveSalesOrderAllocation(input: {
   let eligibleContribution = new Prisma.Decimal(0);
   const contributionByVariant = new Map<string, RoutingContribution>();
   for (const line of classified) {
-    if (destination.destination === "INDORE_CITY" && line.routingClass !== "FIXED_ENTITY") {
+    if (destination.destination === "INDORE_CITY") {
       contributionByVariant.set(line.variantId, { bags: null, orderedKg: null, basis: "NOT_APPLICABLE" });
       continue;
     }
@@ -225,10 +224,7 @@ export function resolveSalesOrderAllocation(input: {
     let entity: RoutingEntity;
     let reason: string;
     const contribution = contributionByVariant.get(line.variantId) ?? { bags: null, orderedKg: null, basis: "NOT_APPLICABLE" as const };
-    if (line.routingClass === "FIXED_ENTITY" && line.fixedEntity) {
-      entity = line.fixedEntity;
-      reason = "FIXED_SELLING_ENTITY";
-    } else if (destination.destination === "INDORE_CITY") {
+    if (destination.destination === "INDORE_CITY") {
       entity = "jain_traders";
       reason = "INDORE_CITY_OVERRIDE";
     } else if (line.routingClass === "LAXMI_TOOR") {
@@ -253,14 +249,14 @@ export function resolveSalesOrderAllocation(input: {
   });
 
   const hasInstantMix = classified.some(line => line.routingClass === "INSTANT_MIX");
-  const useNewMixRule = hasInstantMix && destination.destination === "OUTSIDE_INDORE";
+  const explainMixUnits = hasInstantMix && destination.destination === "OUTSIDE_INDORE";
   const explanation = destination.destination === "INDORE_CITY"
-    ? "Indore City routes eligible products to Jain Traders."
+    ? "Indore City routes the entire order to Jain Traders."
     : `${allJain ? "Eligible quantity below five routes to Jain Traders." : "Eligible quantity of five or more routes to Padam International."} Laxmi Toor Dal stays with Jain Traders and contributes zero.${
-        useNewMixRule ? " Each full Instant Mix pack contributes one. Loose Instant Mix contributes ordered kg ÷ 5." : ""
+        explainMixUnits ? " Each full Instant Mix pack contributes one. Loose Instant Mix contributes ordered kg ÷ 5." : ""
       }`;
   return {
-    ruleVersion: useNewMixRule ? "jain-padam-v3" : "jain-padam-v2",
+    ruleVersion: "jain-padam-v4",
     destinationCity: destination.display,
     destination: destination.destination,
     threshold: { value: "5.00", unit: "bags" },

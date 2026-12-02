@@ -20,11 +20,11 @@ let invoiceId:string;
 beforeAll(async()=>{
  await prisma.tier.create({data:{id:tier,name:tier}});
  await prisma.staffUser.create({data:{id:staff,name:"Local commercial test",phone:staff,email:`${staff}@example.invalid`}});
- await prisma.retailer.create({data:{id:retailer,name:"Local commercial test",phone:retailer,shopAddress:"Local",tierId:tier,creditLimit:9999999,sapCustomerId:`MOCK-${retailer}`}});
+ await prisma.retailer.create({data:{id:retailer,name:"Local commercial test",phone:retailer,shopAddress:"Local",deliveryCity:"Bhopal",tierId:tier,creditLimit:9999999,sapCustomerId:`MOCK-${retailer}`}});
  await prisma.creditProfile.create({data:{retailerId:retailer,rating:"N",kycVerifiedAt:new Date()}});
- await prisma.product.create({data:{id:product,name:"Test grain",category:"Local",sapMaterialId:product}});
+ await prisma.product.create({data:{id:product,name:`Test grain ${product}`,category:"Local",sapMaterialId:product}});
  for (let i=0;i<3;i++) {
-  await prisma.variant.create({data:{id:variants[i],productId:product,unitSize:i===2?"5kg":"1kg",unit:"kg",unitsPerCase:i===2?6:i===1?20:30,unitWeightKg:i===2?5:1,sellingEntity:i===1?"padam_international":"jain_traders",gstPercent:i===1?12:5}});
+  await prisma.variant.create({data:{id:variants[i],productId:product,unitSize:i===2?"5kg":"1kg",unit:"kg",unitsPerCase:i===2?6:i===1?20:30,unitWeightKg:i===2?5:1,routingClass:i===1?"OTHER":"LAXMI_TOOR",routingBagEquivalent:i===1?5:null,gstPercent:i===1?12:5}});
   await prisma.priceList.create({data:{tierId:tier,productId:product,variantId:variants[i],price:i===1?2000:10000,rateBasis:i===1?"case":"quintal"}});
  }
  await prisma.inventorySnapshot.create({data:{productId:product,sapMaterialId:product,warehouseCode:"WH-001",onHand:10000,available:10000,status:"available",syncedAt:new Date()}});
@@ -38,7 +38,14 @@ async function order(q:Awaited<ReturnType<typeof quote>>,key=randomUUID()) {
  const result=await createOrderForRetailer(retailer,snapshot(q.snapshot)!.lines.map(l=>({variantId:l.variantId,qty:l.cases})),"retailer",undefined,undefined,key,{quoteId:q.id,revision:q.revision});
  if(!result.ok)throw new Error(JSON.stringify(result.body));return result.order;
 }
-async function deliver(o:any) {
+// Historical combined invoices still support split receipts. Simulate an order
+// created before separate company sales orders were introduced.
+async function useHistoricalCombinedInvoice(o: { id: string }) {
+ await prisma.orderItem.updateMany({where:{orderId:o.id},data:{companySalesOrderId:null}});
+ await prisma.companySalesOrder.deleteMany({where:{orderId:o.id}});
+}
+async function deliver(o:any, historicalCombined = false) {
+ if (historicalCombined) await useHistoricalCombinedInvoice(o);
  await prisma.companySalesOrder.updateMany({where:{orderId:o.id},data:{routeId:"TEST-ROUTE",dispatchedAt:new Date()}});
  await prisma.order.update({where:{id:o.id},data:{status:"out_for_delivery"}});
  return createInvoiceForDelivery({orderId:o.id,idempotencyKey:randomUUID(),occurredAt:new Date(),lines:o.items.map((i:any)=>({orderItemId:i.id,deliveredCases:i.qtyOrdered}))});
@@ -93,9 +100,9 @@ describe("Wave 1B authoritative commercial lifecycle",()=>{
    const historic=await prisma.order.findUniqueOrThrow({where:{id:created.id}});
    expect(snapshot(historic.commercialSnapshot)!.routing).toEqual(acceptedRouting);
   } finally {
-   await prisma.retailer.update({where:{id:retailer},data:{deliveryCity:null}});
-   await prisma.variant.update({where:{id:variants[0]},data:{sellingEntity:"jain_traders",routingClass:null,routingBagEquivalent:null}});
-   await prisma.variant.update({where:{id:variants[1]},data:{sellingEntity:"padam_international",routingClass:null,routingBagEquivalent:null}});
+   await prisma.retailer.update({where:{id:retailer},data:{deliveryCity:"Bhopal"}});
+   await prisma.variant.update({where:{id:variants[0]},data:{sellingEntity:null,routingClass:"LAXMI_TOOR",routingBagEquivalent:null}});
+   await prisma.variant.update({where:{id:variants[1]},data:{sellingEntity:null,routingClass:"OTHER",routingBagEquivalent:5}});
   }
  });
  it("persists the fixed Instant Mix conversion in the authoritative quote snapshot",async()=>{
@@ -112,8 +119,8 @@ describe("Wave 1B authoritative commercial lifecycle",()=>{
    });
    expect(routing.lines.find(line=>line.variantId===variants[1])?.entity).toBe("jain_traders");
   } finally {
-   await prisma.variant.update({where:{id:variants[2]},data:{unitSize:"5kg",unitsPerCase:6,unitWeightKg:5,sellingEntity:"jain_traders",routingClass:null,routingBagEquivalent:null}});
-   await prisma.variant.update({where:{id:variants[1]},data:{sellingEntity:"padam_international",routingClass:null,routingBagEquivalent:null}});
+   await prisma.variant.update({where:{id:variants[2]},data:{unitSize:"5kg",unitsPerCase:6,unitWeightKg:5,sellingEntity:null,routingClass:"LAXMI_TOOR",routingBagEquivalent:null}});
+   await prisma.variant.update({where:{id:variants[1]},data:{sellingEntity:null,routingClass:"OTHER",routingBagEquivalent:5}});
   }
  });
  it.each([[0],[1],[0,1],[0,1,2]])("accepts single/mixed entities and multiple packs: %j",async(...indexes)=>{
@@ -126,9 +133,9 @@ describe("Wave 1B authoritative commercial lifecycle",()=>{
   expect(snapshot(q.snapshot)!.total).toBe("5508.00");
   expect(snapshot(q.snapshot)!.lines.find(l=>l.variantId===variants[0])).toMatchObject({base:"3000.00",gst:"150.00"});
   expect(snapshot(q.snapshot)!.lines.find(l=>l.variantId===variants[1])).toMatchObject({base:"2000.00",gst:"240.00"});
-  await prisma.variant.update({where:{id:variants[0]},data:{unitsPerCase:60,gstPercent:28,sellingEntity:"padam_international"}});
+  await prisma.variant.update({where:{id:variants[0]},data:{unitsPerCase:60,gstPercent:28,routingClass:"OTHER",routingBagEquivalent:1}});
   await prisma.priceList.update({where:{tierId_variantId:{tierId:tier,variantId:variants[0]}},data:{price:20000}});
-  const inv=await deliver(o);invoiceId=inv.id;
+  const inv=await deliver(o,true);invoiceId=inv.id;
   expect(Number(inv.total)).toBe(5508);expect(Number(inv.taxTotal)).toBe(408);
   expect(inv.lines.filter(l=>l.orderItemId!==null).map(l=>l.sellingEntity).sort()).toEqual(["jain_traders","padam_international"]);
   expect(inv.lines.reduce((n,l)=>n+Number(l.lineTotal),0)).toBe(5508);
@@ -139,7 +146,7 @@ describe("Wave 1B authoritative commercial lifecycle",()=>{
   const connector=new MockSapConnector();const posted=vi.spyOn(connector,"postInvoice");
   expect(await drainOutbox(1,connector,ledger.id)).toMatchObject({sent:1,failed:0});
   expect(posted).toHaveBeenCalledWith(expect.objectContaining({amount:5508,commercial:expect.objectContaining({total:"5508.00",entities:snapshot(q.snapshot)!.entities,lines:expect.arrayContaining(snapshot(q.snapshot)!.lines.map(l=>expect.objectContaining(l)))})}));
-  await prisma.variant.update({where:{id:variants[0]},data:{unitsPerCase:30,gstPercent:5,sellingEntity:"jain_traders"}});
+  await prisma.variant.update({where:{id:variants[0]},data:{unitsPerCase:30,gstPercent:5,routingClass:"LAXMI_TOOR",routingBagEquivalent:null}});
   await prisma.priceList.update({where:{tierId_variantId:{tierId:tier,variantId:variants[0]}},data:{price:10000}});
  });
  it("allows placement before freight is confirmed and still requires the latest quote revision",async()=>{
@@ -170,14 +177,14 @@ describe("Wave 1B authoritative commercial lifecycle",()=>{
    expect(await prisma.invoice.count({where:{orderId:created.id}})).toBe(0);
    expect((await prisma.order.findUniqueOrThrow({where:{id:created.id}})).status).toBe("out_for_delivery");
   } finally {
-   await prisma.retailer.update({where:{id:retailer},data:{deliveryCity:null}});
-   await prisma.variant.update({where:{id:variants[0]},data:{sellingEntity:"jain_traders",routingClass:null,routingBagEquivalent:null,gstPercent:5,gstPendingOrderAllowed:false}});
+   await prisma.retailer.update({where:{id:retailer},data:{deliveryCity:"Bhopal"}});
+   await prisma.variant.update({where:{id:variants[0]},data:{sellingEntity:null,routingClass:"LAXMI_TOOR",routingBagEquivalent:null,gstPercent:5,gstPendingOrderAllowed:false}});
   }
  });
  it("parallel duplicate checkout and delivery produce exactly one order and invoice",async()=>{
   const q=await quote();const key=randomUUID();const results=await Promise.all([order(q,key),order(q,key)]);
   expect(results[0].id).toBe(results[1].id);
-  const o=results[0];await prisma.order.update({where:{id:o.id},data:{status:"out_for_delivery"}});
+  const o=results[0];await useHistoricalCombinedInvoice(o);await prisma.order.update({where:{id:o.id},data:{status:"out_for_delivery"}});
   const input={orderId:o.id,idempotencyKey:randomUUID(),occurredAt:new Date(),lines:o.items.map((i:any)=>({orderItemId:i.id,deliveredCases:1}))};
   const invs=await Promise.all([createInvoiceForDelivery(input),createInvoiceForDelivery(input)]);
   expect(invs[0].id).toBe(invs[1].id);expect(await prisma.invoice.count({where:{orderId:o.id}})).toBe(1);
@@ -194,7 +201,7 @@ describe("Wave 1B authoritative commercial lifecycle",()=>{
  });
  it("lets a retailer pay one invoice with an entity split and reads the association back",async()=>{
   const createdOrder=await order(await quote());
-  const invoice=await deliver(createdOrder);
+  const invoice=await deliver(createdOrder,true);
   const session=await lazyIdentitySessionService.createSession({realm:"retailer",subjectId:retailer,deviceName:"payment-allocation-test"});
   const app=createApp();
   const dues=await request(app).get("/payments/dues").set("Authorization",`Bearer ${session.accessToken}`).expect(200);
@@ -322,21 +329,21 @@ describe("Wave 1B authoritative commercial lifecycle",()=>{
   finally {await prisma.priceOverride.deleteMany({where:{retailerId:retailer}});}
  });
  it("cannot mutate accepted order, invoice, or company line snapshots",async()=>{
-  const o=await order(await quote());const inv=await deliver(o);
+  const o=await order(await quote());const inv=await deliver(o,true);
   await expect(prisma.order.update({where:{id:o.id},data:{commercialSnapshot:{total:"0"}}})).rejects.toThrow();
   await expect(prisma.invoice.update({where:{id:inv.id},data:{commercialSnapshot:{total:"0"}}})).rejects.toThrow();
   await expect(prisma.invoiceLine.update({where:{id:inv.lines[0].id},data:{sellingEntity:inv.lines[0].sellingEntity==="jain_traders"?"padam_international":"jain_traders"}})).rejects.toThrow();
   await expect(issueCreditNote({invoiceId:inv.id,amount:1,actorStaffId:staff,reason:"Unscoped credit must not change ownership",occurredAt:new Date(),idempotencyKey:randomUUID()})).rejects.toThrow("entity_attributed_credit_requires_explicit_correction_contract");
  });
  it("rejects malformed company configuration, sub-paise amounts and missing confirmation",async()=>{
-  await expect(prisma.variant.update({where:{id:variants[0]},data:{sellingEntity:null,gstPercent:5}})).rejects.toThrow();
-  const inv=await deliver(await order(await quote()));
+  await expect(prisma.variant.update({where:{id:variants[0]},data:{sellingEntity:"jain_traders",gstPercent:null}})).rejects.toThrow();
+  const inv=await deliver(await order(await quote()),true);
   const input={invoiceId:inv.id,amount:"1.001",jainAmount:"1.001",padamAmount:"0",method:"cash",reference:"LOCAL",confirmed:true as const};
   await expect(postInvoicePayment(retailer,staff,randomUUID(),input)).rejects.toThrow("invalid_payment_precision");
   await expect(postInvoicePayment(retailer,staff,randomUUID(),{...input,amount:"1",jainAmount:"1",confirmed:false as unknown as true})).rejects.toThrow("explicit_invoice_allocation_required");
  });
  it("preserves collection approval and rechecks invoice balances when concurrent collections are confirmed",async()=>{
-  const inv=await deliver(await order(await quote()));
+  const inv=await deliver(await order(await quote()),true);
   await prisma.collectionAssignment.create({data:{collectorStaffId:staff,retailerId:retailer}});
   const svc=new CollectionService();const input={collectorStaffId:staff,actorPermissions:["collection.submit"],retailerId:retailer,invoiceScopeId:inv.id,amount:2000,jainAmount:"0",padamAmount:"2000",method:"cash" as const,reference:"LOCAL-COLLECTION",idempotencyKey:randomUUID()};
   const a=await svc.submit(input),b=await svc.submit({...input,idempotencyKey:randomUUID()});

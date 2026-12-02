@@ -1,3 +1,4 @@
+import { isRoutingBag } from "../commercial/routing";
 import crypto from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
@@ -41,9 +42,9 @@ async function current(db: Prisma.TransactionClient | typeof prisma, variantId: 
   const revision = fingerprint({ variant: {
     id: variant.id, productId: variant.productId, catalogStatus: variant.catalogStatus,
     productStatus: variant.product.catalogStatus, catalogKey: variant.catalogKey,
-    internalCode: variant.internalCode, pack: [variant.unitSize, variant.unit, variant.unitsPerCase, variant.unitWeightKg.toString()],
+    internalCode: variant.internalCode, pack: [variant.unitSize, variant.unit, variant.unitsPerCase, variant.unitWeightKg.toString(), variant.catalogIdentityMasterPack],
     gstPendingOrderAllowed: variant.gstPendingOrderAllowed,
-  }, effective, inventory, draftUpdatedAt: draft?.updatedAt.toISOString() ?? null });
+  }, effective, inventory: inventory?.source === "infinite_manufacturer" ? { ...inventory, syncedAt: null } : inventory, draftUpdatedAt: draft?.updatedAt.toISOString() ?? null });
   return { variant, tiers, inventory, effective, draft, revision };
 }
 
@@ -55,9 +56,8 @@ function blockersFor(state: Awaited<ReturnType<typeof current>>, values: Orderin
   if (approvedCatalogueImage(variant) === "missing") blockers.push("Approved pack image is missing.");
   if (variant.unitsPerCase <= 0 || !variant.unitWeightKg.isPositive()) blockers.push("Approved pack conversion is missing.");
   if (values.gstPercent === null && !variant.gstPendingOrderAllowed) blockers.push("Select an approved GST rate.");
-  if (values.routingClass && values.sellingEntity) blockers.push("Dynamic routing cannot also have a fixed selling company.");
-  if (!values.routingClass && !values.sellingEntity) blockers.push("Select the approved billing rule.");
-  if (values.routingClass === "OTHER" && (!values.routingBagEquivalent || Number(values.routingBagEquivalent) <= 0)) blockers.push("Enter the approved bag equivalent for Other routing.");
+  if (!values.routingClass || values.sellingEntity) blockers.push("Select a dynamic Jain/Padam billing rule.");
+  if (values.routingClass === "OTHER" && !isRoutingBag(variant.catalogIdentityMasterPack) && (!values.routingBagEquivalent || Number(values.routingBagEquivalent) <= 0)) blockers.push("Enter the approved bag equivalent for Other routing.");
   if (values.routingClass !== "OTHER" && values.routingBagEquivalent !== null) blockers.push("Remove the bag equivalent for this routing rule.");
   const tierIds = new Set(tiers.map(tier => tier.id));
   const priceIds = values.prices.map(price => price.tierId);
@@ -87,7 +87,7 @@ function present(state: Awaited<ReturnType<typeof current>>, values: OrderingSet
   return {
     revision,
     product: { id: variant.product.id, name: variant.product.name, status: variant.product.catalogStatus },
-    pack: { id: variant.id, label: packLabel(variant), unitSize: variant.unitSize, unit: variant.unit, unitsPerCase: variant.unitsPerCase, unitWeightKg: Number(variant.unitWeightKg), caseWeightKg: Number(variant.unitWeightKg) * variant.unitsPerCase, status: variant.catalogStatus },
+    pack: { id: variant.id, label: packLabel(variant), routingBag: isRoutingBag(variant.catalogIdentityMasterPack), unitSize: variant.unitSize, unit: variant.unit, unitsPerCase: variant.unitsPerCase, unitWeightKg: Number(variant.unitWeightKg), caseWeightKg: Number(variant.unitWeightKg) * variant.unitsPerCase, status: variant.catalogStatus },
     tiers: tiers.map(tier => ({ id: tier.id, name: tier.name })), inventory, values, effective,
     hasDraft: !!state.draft,
     gstPendingException: variant.gstPendingOrderAllowed,
@@ -121,7 +121,8 @@ export async function enableOrdering(variantId: string, revision: string, input:
     await tx.variant.update({ where: { id: variantId }, data: {
       catalogStatus: "active", sellingEntity: values.sellingEntity, gstPercent: values.gstPercent,
       gstPendingOrderAllowed: values.gstPercent === null && state.variant.gstPendingOrderAllowed,
-      routingClass: values.routingClass, routingBagEquivalent: values.routingBagEquivalent,
+      routingClass: values.routingClass,
+      routingBagEquivalent: values.routingClass === "OTHER" && isRoutingBag(state.variant.catalogIdentityMasterPack) ? "1.000" : values.routingBagEquivalent,
       ...(firstPrice ? { listRate: firstPrice.rate, listRateBasis: firstPrice.rateBasis } : {}),
     } });
     if (state.variant.product.catalogStatus === "pending_review" || state.variant.product.catalogStatus === "published") await tx.product.update({ where: { id: state.variant.productId }, data: { catalogStatus: "active" } });

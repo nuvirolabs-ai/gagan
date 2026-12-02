@@ -576,7 +576,7 @@ export default function Catalog() {
       unit,
       unitsPerCase,
       gstPercent: v.gstPercent != null ? String(v.gstPercent) : "5",
-      routingClass: v.routingClass || v.sellingEntity || "LAXMI_TOOR",
+      routingClass: v.routingClass || "OTHER",
       routingBagEquivalent: v.routingBagEquivalent != null ? String(v.routingBagEquivalent) : (v.routingClass === "OTHER" ? "1" : ""),
       price: currentPrice !== "" ? String(currentPrice) : "",
       discount: v.discount != null && v.discount > 0 ? String(v.discount) : "",
@@ -712,7 +712,6 @@ export default function Catalog() {
     setSavingRow(true);
     setError(null);
     try {
-      const isFixedEntity = rowEdit.routingClass === "padam_international" || rowEdit.routingClass === "jain_traders";
       const parsedBagEq = Number(rowEdit.routingBagEquivalent);
       await api.quickEditVariant(variantId, {
         price: priceVal,
@@ -724,9 +723,8 @@ export default function Catalog() {
         unit: rowEdit.unit,
         unitsPerCase: unitsPerCaseVal,
         gstPercent: Number(rowEdit.gstPercent),
-        routingClass: isFixedEntity ? null : rowEdit.routingClass,
-        sellingEntity: isFixedEntity ? rowEdit.routingClass : null,
-        ...(!isFixedEntity && rowEdit.routingClass === "OTHER" && Number.isFinite(parsedBagEq) && parsedBagEq > 0
+        routingClass: rowEdit.routingClass,
+        ...(rowEdit.routingClass === "OTHER" && Number.isFinite(parsedBagEq) && parsedBagEq > 0
           ? { routingBagEquivalent: parsedBagEq }
           : {}),
       });

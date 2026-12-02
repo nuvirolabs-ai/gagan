@@ -29,7 +29,7 @@ describe("Jain/Padam sales-order routing policy", () => {
     const packs = [fullPack("idli"), fullPack("dosa"), fullPack("dahivada")];
     for (const [city, lines] of [["Dewas", packs], ["Khandwa", [...packs, line("laxmi", "LAXMI_TOOR")]]] as const) {
       const plan = resolveSalesOrderAllocation({ destinationCity: city, lines: [...lines] });
-      expect(plan).toMatchObject({ ruleVersion: "jain-padam-v3", eligibleContributionBags: "3.000" });
+      expect(plan).toMatchObject({ ruleVersion: "jain-padam-v4", eligibleContributionBags: "3.000" });
       expect(plan.lines.every(entry => entry.entity === "jain_traders")).toBe(true);
       expect(plan.lines.find(entry => entry.variantId === "idli")).toMatchObject({
         orderedKg: "30.000", contributionBags: "1.000", contributionBasis: "INSTANT_MIX_FULL_PACK",
@@ -63,7 +63,7 @@ describe("Jain/Padam sales-order routing policy", () => {
       destinationCity: "Indore City",
       lines: [line("laxmi", "LAXMI_TOOR"), line("other", "OTHER", 10)],
     });
-    expect(plan.ruleVersion).toBe("jain-padam-v2");
+    expect(plan.ruleVersion).toBe("jain-padam-v4");
     expect(plan.destination).toBe("INDORE_CITY");
     expect(entitiesById(plan)).toEqual({ laxmi: "jain_traders", other: "jain_traders" });
     expect(plan.lines.every((entry) => entry.reason === "INDORE_CITY_OVERRIDE")).toBe(true);
@@ -166,37 +166,28 @@ describe("Jain/Padam sales-order routing policy", () => {
     expect(a).toEqual(b);
   });
 
-  it("supports fixed-entity SKUs alongside dynamically routed SKUs without throwing ROUTING_CLASS_REQUIRED", () => {
-    const fixedLine = {
-      variantId: "gagan-toor",
-      quantity: 2,
-      routingClass: null,
-      fixedEntity: "jain_traders" as const,
-      routingBagEquivalent: null,
-      caseWeightKg: "30",
-    };
-    const plan = resolveSalesOrderAllocation({
-      destinationCity: "Bhopal",
-      lines: [fixedLine, line("rice-1", "OTHER", 2), line("rice-2", "OTHER", 3)],
-    });
-    expect(plan.eligibleContributionBags).toBe("5.000");
-    expect(entitiesById(plan)).toEqual({
-      "gagan-toor": "jain_traders",
-      "rice-1": "padam_international",
-      "rice-2": "padam_international",
-    });
-    expect(plan.lines.find((entry) => entry.variantId === "gagan-toor")).toMatchObject({
-      routingClass: "FIXED_ENTITY",
-      contributionBags: null,
-      contributionBasis: "NOT_APPLICABLE",
-      reason: "FIXED_SELLING_ENTITY",
-    });
+  it.each([
+    ["20KG Bag", "0.667"],
+    ["40KG Bag", "1.333"],
+  ])("counts each physical %s once at the four/five bag boundary", (masterPack, legacyEquivalent) => {
+    for (const quantity of [4, 5]) {
+      const plan = resolveSalesOrderAllocation({
+        destinationCity: "Bhopal",
+        lines: [{
+          ...line("rice", "OTHER", quantity),
+          masterPack,
+          routingBagEquivalent: legacyEquivalent,
+        }],
+      });
+      expect(plan.eligibleContributionBags).toBe(quantity.toFixed(3));
+      expect(plan.lines[0].entity).toBe(quantity === 4 ? "jain_traders" : "padam_international");
+    }
   });
 
-  it("still rejects completely unconfigured SKUs (no routingClass and no fixedEntity)", () => {
+  it("still rejects completely unconfigured SKUs", () => {
     expect(() => resolveSalesOrderAllocation({
       destinationCity: "Bhopal",
-      lines: [{ variantId: "unconfigured", quantity: 1, routingClass: null, fixedEntity: null, routingBagEquivalent: null, caseWeightKg: "30" }],
+      lines: [{ variantId: "unconfigured", quantity: 1, routingClass: null, routingBagEquivalent: null, caseWeightKg: "30" }],
     })).toThrow("ROUTING_CLASS_REQUIRED");
   });
 });

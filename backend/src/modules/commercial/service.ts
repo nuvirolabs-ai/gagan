@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "../../lib/prisma";
 import { calculateCommercialQuote, CommercialQuoteLine, ManagerFreight } from "../../lib/commercialQuote";
-import { configuredRoutingClass, instantMixSaleUnit, resolveSalesOrderAllocation, RoutingEntity, RoutingPolicyError, SalesOrderRoutingPlan, type RoutingProduct } from "./routing";
+import { configuredRoutingClass, instantMixSaleUnit, isRoutingBag, resolveSalesOrderAllocation, RoutingPolicyError, SalesOrderRoutingPlan, type RoutingProduct } from "./routing";
 import { attributeInvoiceOutstanding } from "../finance/entityAttribution";
 
 export type CommercialSnapshot = ReturnType<typeof calculateCommercialQuote> & {
@@ -39,12 +39,29 @@ export function normalizedLines(items: {variantId: string; qty: number}[]) {
   return [...map].sort(([a],[b])=>a.localeCompare(b)).map(([variantId,qty])=>({variantId,qty}));
 }
 
+type CheckoutVariant = {
+  id: string;
+  routingClass: string | null;
+  sellingEntity?: string | null;
+  routingBagEquivalent: Prisma.Decimal | null;
+  unitWeightKg: Prisma.Decimal;
+  unitsPerCase: number;
+  unit?: string;
+  catalogKey?: string | null;
+  catalogIdentityMasterPack?: string | null;
+  product?: RoutingProduct;
+};
+
+export function usesCompanyRouting(variant: CheckoutVariant) {
+  return Boolean(configuredRoutingClass(variant) || variant.sellingEntity || variant.catalogIdentityMasterPack || variant.catalogKey);
+}
+
 export function commercialRouting(
   retailer: { deliveryCity: string | null; shopAddress: string; addressLine2: string | null; pincode: string | null },
   items: { variantId: string; qty: number }[],
-  variants: { id: string; routingClass: string | null; sellingEntity?: string | null; routingBagEquivalent: Prisma.Decimal | null; unitWeightKg: Prisma.Decimal; unitsPerCase: number; unit?: string; catalogIdentityMasterPack?: string | null; product?: RoutingProduct }[],
+  variants: CheckoutVariant[],
 ) {
-  if (variants.every(variant => configuredRoutingClass(variant) === null)) return undefined;
+  if (!variants.some(usesCompanyRouting)) return undefined;
 
   const byId = new Map(variants.map(variant => [variant.id, variant]));
   try {
@@ -52,20 +69,14 @@ export function commercialRouting(
       destinationCity: retailer.deliveryCity,
       lines: items.map(item => {
         const variant = byId.get(item.variantId)!;
-        const routingClass = configuredRoutingClass(variant);
-        const fixedEntity: RoutingEntity | null =
-          !routingClass && (variant.sellingEntity === "jain_traders" || variant.sellingEntity === "padam_international")
-            ? variant.sellingEntity
-            : null;
+        const routingClass = configuredRoutingClass(variant) ??
+          (variant.sellingEntity || isRoutingBag(variant.catalogIdentityMasterPack) ? "OTHER" : null);
         return {
           variantId: variant.id,
           quantity: item.qty,
           routingClass,
-          fixedEntity,
-          // Laxmi Toor, Instant Mix, and fixed companies have dedicated rules.
-          routingBagEquivalent: (!routingClass || routingClass === "LAXMI_TOOR" || routingClass === "INSTANT_MIX")
-            ? null
-            : variant.routingBagEquivalent,
+          masterPack: variant.catalogIdentityMasterPack,
+          routingBagEquivalent: routingClass === "OTHER" ? variant.routingBagEquivalent : null,
           caseWeightKg: variant.unitWeightKg.mul(variant.unitsPerCase),
           instantMixSaleUnit: routingClass === "INSTANT_MIX" ? instantMixSaleUnit(variant) : undefined,
         };
@@ -115,11 +126,11 @@ export async function quoteFor(
     ]);
     if (variants.length !== ids.length) throw new CommercialError("catalog_item_not_orderable",409);
     const routing = commercialRouting(retailer, items, variants);
-    if (variants.every(v=>v.sellingEntity === null) && !routing) {
+    if (!routing) {
       if (manualRates.size) throw new CommercialError("manual_rate_requires_commercial_setup");
       return null;
     }
-    const routedEntity = new Map(routing?.lines.map(line => [line.variantId, line.entity]));
+    const routedEntity = new Map(routing.lines.map(line => [line.variantId, line.entity]));
     const draftsMap = new Map((drafts || []).map(d => {
       const val = (d.values as any) || {};
       return [d.variantId, {
@@ -129,7 +140,7 @@ export async function quoteFor(
     }));
     const lines: CommercialQuoteLine[] = items.map(item=>{
       const v = variants.find(v=>v.id===item.variantId)!;
-      const selectedEntity = routedEntity.get(v.id) ?? v.sellingEntity;
+      const selectedEntity = routedEntity.get(v.id);
       if (!selectedEntity) throw new CommercialError("sku_commercial_configuration_required", 409, { variantId: v.id, productName: v.product.name });
       const override = overrides.find(p=>p.variantId===v.id);
       const price = override ?? prices.find(p=>p.variantId===v.id);

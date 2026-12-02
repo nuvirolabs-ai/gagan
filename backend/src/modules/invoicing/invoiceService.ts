@@ -7,7 +7,7 @@ import { prisma } from "../../lib/prisma";
 import { enqueueInvoice } from "../../lib/sap/outbox";
 import { findOrderInvoices, invoiceDetails, type FinancialDb } from "./invoiceRepository";
 import { firmSeller, nextFirmInvoiceIdentity } from "./firmInvoiceIdentity";
-import { hasLaxmiCompanyMismatch, promotionLine } from "../orders/companySalesOrders";
+import { hasCompanyRoutingHandoffMismatch, promotionLine } from "../orders/companySalesOrders";
 import type {
   CreateInvoiceForDeliveryInput,
   DeliveryResolutionInput,
@@ -170,7 +170,7 @@ async function createOnce(input: CreateInvoiceForDeliveryInput): Promise<Deliver
 
       const stored = order.commercialSnapshot;
       const saved = snapshot(stored);
-      if (hasLaxmiCompanyMismatch(saved?.routing, order.items.map(item => item.variant))) {
+      if (hasCompanyRoutingHandoffMismatch(saved?.routing, order.items)) {
         throw new InvoiceCreationError("order_routing_handoff_review_required");
       }
       const scopedCompany = input.companySalesOrderId ? documents[0].company : undefined;

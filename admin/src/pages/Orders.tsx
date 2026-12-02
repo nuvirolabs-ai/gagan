@@ -418,8 +418,8 @@ function AdminOrders() {
 
   const reviewOrder = orders.find((order) => order.id === reviewId) ?? null;
   const reviewRouting = (reviewOrder?.commercialSnapshot?.quote ?? reviewOrder?.commercialSnapshot)?.routing;
-  const canRefreshRouting = canEditRouting && reviewOrder?.status === "placed" && reviewRouting?.ruleVersion === "jain-padam-v2"
-    && reviewRouting.lines?.some((line: { contributionBasis?: string }) => line.contributionBasis === "INSTANT_MIX_KG_DIV_5");
+  const canRefreshRouting = canEditRouting && (reviewOrder?.status === "placed" || reviewOrder?.status === "confirmed")
+    && reviewRouting && reviewRouting.ruleVersion !== "jain-padam-v4";
   const detailOrder = orders.find((order) => order.id === workspaceOrder?.id) ?? workspaceOrder;
   const selected = orders.find((order) => order.id === selectedId) ?? reviewOrder ?? detailOrder;
   const selectedTab = TABS.find((item) => item.key === tab)?.label ?? "Orders";

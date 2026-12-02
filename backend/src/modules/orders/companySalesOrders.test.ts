@@ -8,7 +8,7 @@ import { createOrderForRetailer } from "../../lib/orders";
 import { prisma } from "../../lib/prisma";
 import { MockSapConnector } from "../../lib/sap/mockConnector";
 import { drainOutbox } from "../../lib/sap/outbox";
-import { quoteFor, setFreight } from "../commercial/service";
+import { asJson, quoteFor, setFreight, snapshot, type CommercialSnapshot } from "../commercial/service";
 import { createInvoiceForDelivery } from "../invoicing/invoiceService";
 import { RetailerProposalService } from "../customers/retailerProposalService";
 import { identitySessionService } from "../identity/sessionRuntime";
@@ -50,6 +50,20 @@ async function submit(input: string, commercial: Awaited<ReturnType<typeof quote
   const result = await createOrderForRetailer(retailerId, items(input), "retailer", undefined, undefined, key, commercial);
   if (!result.ok) throw new Error(JSON.stringify(result.body));
   return result.order.id as string;
+}
+
+async function saveLegacyRouting(orderId: string, change: (routing: NonNullable<CommercialSnapshot["routing"]>) => void) {
+  await prisma.$transaction(async tx => {
+    const order = await tx.order.findUniqueOrThrow({ where: { id: orderId } });
+    const quote = snapshot(order.commercialSnapshot)!;
+    quote.routing!.ruleVersion = "jain-padam-v2";
+    change(quote.routing!);
+    const event = await tx.auditEvent.create({
+      data: { action: "order.commercial_amended", subjectType: "order", subjectId: orderId },
+    });
+    await tx.$queryRaw`SELECT set_config('gagan.commercial_amendment', ${event.id}, true)`;
+    await tx.order.update({ where: { id: orderId }, data: { commercialSnapshot: asJson({ quote }) } });
+  });
 }
 
 async function readCompanyOrders(orderId: string) {
@@ -224,6 +238,44 @@ describe("company order lifecycle", () => {
       .send({ retailerId, items: orderItems, commercial: { quoteId: body.quote.id, revision: body.quote.revision } }).expect(201);
     const documents = await readCompanyOrders(checkout.body.order.id);
     expect(documents).toMatchObject([{ company: JT, deliveryCity: "Indore", deliveryAddress: address }]);
+  });
+
+  it.each([
+    [20, "0.667", 4, JT],
+    [20, "0.667", 5, PI],
+    [40, "1.333", 4, JT],
+    [40, "1.333", 5, PI],
+  ])("preserves %s kg bags with legacy coefficient %s and quantity %s from checkout to the invoice", async (weight, legacyEquivalent, qty, company) => {
+    await setDestination(outside);
+    const variantId = variants.get("R")!;
+    const before = await prisma.variant.findUniqueOrThrow({ where: { id: variantId } });
+    await prisma.variant.update({ where: { id: variantId }, data: {
+      unitWeightKg: weight, catalogIdentityMasterPack: `${weight}KG Bag`, routingBagEquivalent: legacyEquivalent,
+    } });
+    try {
+      const input = `R:${qty}`;
+      const commercial = await quote(input);
+      const savedQuote = await prisma.commercialQuote.findUniqueOrThrow({ where: { id: commercial.quoteId } });
+      expect(snapshot(savedQuote.snapshot)!.routing).toMatchObject({
+        eligibleContributionBags: qty.toFixed(3), lines: [{ variantId, entity: company }],
+      });
+      const orderId = await submit(input, commercial);
+      const [document] = await readCompanyOrders(orderId);
+      expect(document).toMatchObject({ company, items: [{ variantId, qtyOrdered: qty }] });
+      await prisma.companySalesOrder.update({ where: { id: document.id }, data: { routeId: "TEST-ROUTE", dispatchedAt: new Date() } });
+      await prisma.order.update({ where: { id: orderId }, data: { status: "out_for_delivery" } });
+      const result = await createInvoiceForDelivery({
+        orderId, idempotencyKey: randomUUID(), occurredAt: new Date(),
+        lines: [{ orderItemId: document.items[0].id, deliveredCases: qty }],
+      });
+      expect(result.invoices.map(invoice => invoice.sellingEntity)).toEqual([company]);
+      expect(result.lines.map(line => line.sellingEntity)).toEqual([company]);
+    } finally {
+      await prisma.variant.update({ where: { id: variantId }, data: {
+        unitWeightKg: before.unitWeightKg, catalogIdentityMasterPack: before.catalogIdentityMasterPack,
+        routingBagEquivalent: before.routingBagEquivalent,
+      } });
+    }
   });
 
   it("rejects unresolved metadata and invalidates quotes after the delivery changes", async () => {
@@ -489,6 +541,7 @@ describe("company order lifecycle", () => {
     const variantId = variants.get("M25")!;
     const orderId = await submit(input, await quote(input));
     expect((await readCompanyOrders(orderId)).map(order => order.company)).toEqual([JT, PI]);
+    await saveLegacyRouting(orderId, () => {});
     const before = await prisma.order.findUniqueOrThrow({ where: { id: orderId } });
     await prisma.variant.update({ where: { id: variantId }, data: { catalogIdentityMasterPack: "25KG BOX" } });
     try {
@@ -497,7 +550,7 @@ describe("company order lifecycle", () => {
       const first = await request(server).put(editPath).set("Authorization", admin).send({ routing: {} }).expect(200);
       expect(first.body.order).toMatchObject({
         status: "placed", orderTotal: before.orderTotal.toString(),
-        commercialSnapshot: { quote: { routing: { ruleVersion: "jain-padam-v3", eligibleContributionBags: "3.000" } } },
+        commercialSnapshot: { quote: { routing: { ruleVersion: "jain-padam-v4", eligibleContributionBags: "3.000" } } },
       });
       const [jain] = await readCompanyOrders(orderId);
       expect(jain.company).toBe(JT);
@@ -509,6 +562,36 @@ describe("company order lifecycle", () => {
       expect((await readCompanyOrders(newOrder)).map(order => order.company)).toEqual([JT]);
     } finally {
       await prisma.variant.update({ where: { id: variantId }, data: { catalogIdentityMasterPack: null } });
+    }
+  });
+
+  it("corrects a formerly fixed Jain line before approval and blocks a packed legacy split", async () => {
+    await setDestination(outside);
+    const variantId = variants.get("LT")!;
+    const input = "LT:1 R:5";
+    const pending = await submit(input, await quote(input));
+    const packed = await submit(input, await quote(input));
+    for (const orderId of [pending, packed]) {
+      await saveLegacyRouting(orderId, routing => {
+        const line = routing.lines.find(entry => entry.variantId === variantId)!;
+        line.routingClass = "FIXED_ENTITY";
+        line.reason = "FIXED_SELLING_ENTITY";
+      });
+    }
+    await prisma.order.update({ where: { id: packed }, data: { status: "packed" } });
+    await prisma.variant.update({ where: { id: variantId }, data: { routingClass: "OTHER", routingBagEquivalent: 1 } });
+
+    try {
+      const admin = `Bearer ${adminToken}`;
+      await request(server).put(`/admin/orders/${pending}`).set("Authorization", admin).send({ routing: {} }).expect(200);
+      const [padam] = await readCompanyOrders(pending);
+      expect(padam).toMatchObject({ company: PI, items: expect.arrayContaining([expect.objectContaining({ variantId })]) });
+      expect(await readCompanyOrders(pending)).toHaveLength(1);
+      const response = await request(server).put(`/admin/orders/${packed}`).set("Authorization", admin).send({ routing: {} }).expect(409);
+      expect(response.body.error).toBe("order_routing_handoff_review_required");
+      expect((await readCompanyOrders(packed)).map(order => order.company)).toEqual([JT, PI]);
+    } finally {
+      await prisma.variant.update({ where: { id: variantId }, data: { routingClass: "LAXMI_TOOR", routingBagEquivalent: null } });
     }
   });
 

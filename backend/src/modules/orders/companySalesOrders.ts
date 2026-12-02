@@ -1,8 +1,8 @@
 import { Prisma, SalesOrderCompany } from "@prisma/client";
 import { z } from "zod";
-import { snapshot, type CommercialSnapshot } from "../commercial/service";
+import { CommercialError, commercialRouting, snapshot, type CommercialSnapshot } from "../commercial/service";
 import type { DynamicFreeGoodsItem } from "../schemes/dynamicSchemeEngine";
-import { configuredRoutingClass, type RoutingProduct } from "../commercial/routing";
+import { configuredRoutingClass, instantMixSaleUnit, isRoutingBag, type RoutingProduct } from "../commercial/routing";
 
 export class CompanySalesOrderError extends Error {
   constructor(public readonly code: string) {
@@ -83,17 +83,48 @@ export function hasStaleLaxmiRouting(
     (line.routingClass !== "LAXMI_TOOR" || line.entity !== "jain_traders" || Number(line.contributionBags) !== 0));
 }
 
-/** Assess the actual issuer of a historical order after packing, using its saved quantities. */
-export function hasLaxmiCompanyMismatch(
-  routing: CommercialSnapshot["routing"],
-  variants: Parameters<typeof hasStaleLaxmiRouting>[1],
-) {
-  if (!routing || !hasStaleLaxmiRouting(routing, variants)) return false;
-  const laxmi = new Set(variants.filter(variant => configuredRoutingClass(variant) === "LAXMI_TOOR").map(variant => variant.id));
-  const eligible = routing.lines.reduce((sum, line) =>
-    laxmi.has(line.variantId) ? sum : sum.add(line.contributionBags ?? 0), new Prisma.Decimal(0));
-  return routing.lines.some(line =>
-    line.entity !== (laxmi.has(line.variantId) || eligible.lt(5) ? "jain_traders" : "padam_international"));
+type SavedRouting = NonNullable<CommercialSnapshot["routing"]>;
+type RoutingItem = {
+  qtyOrdered: number;
+  commercialSnapshot: Prisma.JsonValue | null;
+  variant: Parameters<typeof commercialRouting>[2][number];
+};
+
+export function needsCompanyRoutingReview(routing: SavedRouting, items: RoutingItem[]) {
+  if (!Array.isArray(routing.lines)) return false;
+  if (hasStaleLaxmiRouting(routing, items.map(item => item.variant))) return true;
+  if (routing.ruleVersion === "jain-padam-v4") return false;
+  if (routing.destination === "INDORE_CITY") return routing.lines.some(line => line.entity !== "jain_traders");
+
+  const paid = new Map(items.filter(item => !promotionLine(item.commercialSnapshot)).map(item => [item.variant.id, item]));
+  return routing.lines.some(line => {
+    if (line.routingClass === "FIXED_ENTITY") return true;
+    const item = paid.get(line.variantId);
+    if (!item) return false;
+    if (line.routingClass === "OTHER" && isRoutingBag(item.variant.catalogIdentityMasterPack)) {
+      return Number(line.contributionBags) !== item.qtyOrdered;
+    }
+    return line.routingClass === "INSTANT_MIX" && line.contributionBasis === "INSTANT_MIX_KG_DIV_5"
+      && instantMixSaleUnit(item.variant) === "pack";
+  });
+}
+
+export function hasCompanyRoutingHandoffMismatch(routing: SavedRouting | undefined, items: RoutingItem[]) {
+  if (!routing || !needsCompanyRoutingReview(routing, items)) return false;
+  const paid = items.filter(item => !promotionLine(item.commercialSnapshot));
+  try {
+    const expected = commercialRouting(
+      { deliveryCity: routing.destinationCity, shopAddress: routing.deliveryAddress ?? "", addressLine2: null, pincode: null },
+      paid.map(item => ({ variantId: item.variant.id, qty: item.qtyOrdered })),
+      paid.map(item => item.variant),
+    );
+    const previousCompanies = new Map(routing.lines.map(line => [line.variantId, line.entity]));
+    return !expected || expected.lines.length !== previousCompanies.size
+      || expected.lines.some(line => previousCompanies.get(line.variantId) !== line.entity);
+  } catch (error) {
+    if (error instanceof CommercialError) return true;
+    throw error;
+  }
 }
 
 export async function createCompanySalesOrders(
@@ -107,11 +138,9 @@ export async function createCompanySalesOrders(
   for (const item of order.items) {
     const promotion = promotionLine(item.commercialSnapshot);
     const promotionCompany = promotion?.fulfillingCompany;
-    const company = routing.destination === "INDORE_CITY"
-      ? "jain_traders"
-      : promotionCompany === "jain_traders" || promotionCompany === "padam_international"
-        ? promotionCompany
-        : companyByVariant.get(item.variantId);
+    const company = promotionCompany === "jain_traders" || promotionCompany === "padam_international"
+      ? promotionCompany
+      : companyByVariant.get(item.variantId);
     if (!company) {
       if (!promotion) throw new CompanySalesOrderError("company_order_line_unassigned");
       continue;
@@ -157,10 +186,10 @@ export async function assignCompanyDispatch(
     where: { id: orderId },
     select: {
       commercialSnapshot: true,
-      items: { select: { variant: { select: { id: true, routingClass: true, product: { select: { name: true, sapMaterialId: true, catalogKey: true } } } } } },
+      items: { include: { variant: { include: { product: true } } } },
     },
   });
-  if (hasLaxmiCompanyMismatch(snapshot(order.commercialSnapshot)?.routing, order.items.map(item => item.variant))) {
+  if (hasCompanyRoutingHandoffMismatch(snapshot(order.commercialSnapshot)?.routing, order.items)) {
     throw new CompanySalesOrderError("order_routing_handoff_review_required");
   }
   const companyOrders = await tx.companySalesOrder.findMany({ where: { orderId }, select: { id: true } });

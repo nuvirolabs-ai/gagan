@@ -10,7 +10,7 @@ const retailer = {
 };
 
 describe("commercialRouting mixed & legacy SKU guards", () => {
-  it("routes mixed fixed sellingEntity + dynamic OTHER SKUs cleanly without ROUTING_CLASS_REQUIRED", () => {
+  it("includes formerly fixed bags in the same threshold and company as other eligible products", () => {
     const plan = commercialRouting(
       retailer,
       [
@@ -23,6 +23,7 @@ describe("commercialRouting mixed & legacy SKU guards", () => {
           id: "v-toor",
           routingClass: null,
           sellingEntity: "jain_traders",
+          catalogIdentityMasterPack: "30KG Bag",
           routingBagEquivalent: null,
           unitWeightKg: new Prisma.Decimal(30),
           unitsPerCase: 1,
@@ -50,12 +51,28 @@ describe("commercialRouting mixed & legacy SKU guards", () => {
     );
 
     expect(plan).toBeDefined();
-    expect(plan?.eligibleContributionBags).toBe("5.000");
+    expect(plan?.eligibleContributionBags).toBe("7.000");
     expect(Object.fromEntries(plan!.lines.map((l) => [l.variantId, l.entity]))).toEqual({
-      "v-toor": "jain_traders",
+      "v-toor": "padam_international",
       "v-rice-exc": "padam_international",
       "v-rice-sup": "padam_international",
     });
+  });
+
+  it.each([
+    ["Bhopal", "jain_traders", "padam_international"],
+    ["Indore", "padam_international", "jain_traders"],
+  ])("uses destination and quantity for an entirely fixed basket in %s", (deliveryCity, priorCompany, company) => {
+    const plan = commercialRouting(
+      { ...retailer, deliveryCity },
+      [{ variantId: "v-rice", qty: 5 }],
+      [{
+        id: "v-rice", routingClass: null, sellingEntity: priorCompany,
+        routingBagEquivalent: null, catalogIdentityMasterPack: "30KG Bag",
+        unitWeightKg: new Prisma.Decimal(30), unitsPerCase: 1,
+      }],
+    );
+    expect(plan?.lines).toEqual([expect.objectContaining({ entity: company, routingClass: "OTHER" })]);
   });
 
   it("ignores stale per-SKU bag equivalents on INSTANT_MIX variants during checkout", () => {

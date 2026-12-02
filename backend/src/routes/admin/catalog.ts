@@ -1,3 +1,4 @@
+import { isRoutingBag } from "../../modules/commercial/routing";
 import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../../lib/prisma";
@@ -329,33 +330,22 @@ router.put("/variants/:id/quick-edit", async (req: AdminRequest, res) => {
     updateData.gstPercent = parsed.data.gstPercent;
     updateData.gstPendingOrderAllowed = false;
   }
-  let routingClass = parsed.data.routingClass;
-  let sellingEntity = parsed.data.sellingEntity;
-
-  if (routingClass === "padam_international" || routingClass === "PADAM" || routingClass === "Padam") {
-    sellingEntity = "padam_international";
-    routingClass = null;
-  } else if (routingClass === "jain_traders" || routingClass === "JAIN" || routingClass === "Jain") {
-    sellingEntity = "jain_traders";
-    routingClass = null;
+  if (parsed.data.sellingEntity || (parsed.data.routingClass !== undefined &&
+      !["LAXMI_TOOR", "INSTANT_MIX", "OTHER"].includes(parsed.data.routingClass ?? ""))) {
+    return res.status(400).json({ error: "dynamic_billing_rule_required" });
   }
-
-  if (sellingEntity) {
-    updateData.sellingEntity = sellingEntity;
-    updateData.routingClass = null;
-    updateData.routingBagEquivalent = null;
-  } else if (routingClass !== undefined) {
+  const routingClass = parsed.data.routingClass ?? existing.routingClass;
+  if (routingClass && (parsed.data.routingClass !== undefined || parsed.data.outerPack !== undefined ||
+      parsed.data.routingBagEquivalent !== undefined)) {
+    const masterPack = updateData.catalogIdentityMasterPack ?? existing.catalogIdentityMasterPack;
+    const bagEquivalent = isRoutingBag(masterPack) ? 1
+      : parsed.data.routingBagEquivalent ?? Number(existing.routingBagEquivalent);
+    if (routingClass === "OTHER" && (!Number.isFinite(bagEquivalent) || bagEquivalent <= 0)) {
+      return res.status(400).json({ error: "approved_bag_equivalent_required" });
+    }
     updateData.routingClass = routingClass;
     updateData.sellingEntity = null;
-    if (routingClass === "OTHER") {
-      // Preserve an existing approved bag equivalent (e.g. 0.667 or 1.333)
-      // when quick-editing price or GST unless a new value is explicitly passed.
-      const existingBagEq = existing.routingBagEquivalent != null ? Number(existing.routingBagEquivalent) : null;
-      updateData.routingBagEquivalent = parsed.data.routingBagEquivalent
-        ?? (existingBagEq != null && Number.isFinite(existingBagEq) && existingBagEq > 0 ? existingBagEq : 1);
-    } else {
-      updateData.routingBagEquivalent = null;
-    }
+    updateData.routingBagEquivalent = routingClass === "OTHER" ? bagEquivalent : null;
   }
   if (parsed.data.price !== undefined) {
     updateData.listRate = parsed.data.price;

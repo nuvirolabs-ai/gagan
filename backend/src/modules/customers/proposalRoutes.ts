@@ -545,7 +545,10 @@ export function createRetailerProposalAdminRouter(options: {
     "/retailer-proposals/:id/approve",
     requireAnyPermission(Permissions.RETAILER_PROPOSAL_REVIEW, Permissions.ORDER_WAREHOUSE_PROCESS, Permissions.STAFF_MANAGE),
     asyncRoute(async (req: StaffAuthedRequest, res, next) => {
-      const parsed = z.object({ tierId: z.string().uuid().optional() }).safeParse(req.body ?? {});
+      const parsed = z.object({
+        tierId: z.string().uuid().optional(),
+        verifiedDeliveryCity: z.string().trim().min(2).max(120).optional(),
+      }).safeParse(req.body ?? {});
       if (!parsed.success) return res.status(400).json({ error: "invalid_input" });
       try {
         res.json(
@@ -553,6 +556,7 @@ export function createRetailerProposalAdminRouter(options: {
             proposalId: req.params.id,
             reviewerStaffId: req.staffAuth!.staffId,
             tierId: parsed.data.tierId,
+            verifiedDeliveryCity: parsed.data.verifiedDeliveryCity,
             scopeStaffIds: await scopeOf(req),
           })
         );

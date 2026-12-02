@@ -513,6 +513,7 @@ describe("approving a proposal", () => {
     status: "pending",
     businessName: "Sharma Stores",
     shopAddress: "18 Market Road, Pune",
+    deliveryCity: "Pune",
     phone: "9812345699",
     latitude: 18.5167,
     longitude: 73.8562,
@@ -522,6 +523,15 @@ describe("approving a proposal", () => {
     submittedAt: new Date("2026-03-10T09:00:00Z"),
     submittedBy: { salesRepId: "rep-1" },
   };
+
+  it("leaves an older proposal pending until the shop city is verified", async () => {
+    const prisma = fakePrisma();
+    prisma.retailerProposal.findUnique.mockResolvedValue({ ...pending, deliveryCity: null });
+    await expect(serviceFor(prisma).approve({
+      proposalId: pending.id, reviewerStaffId: "reviewer-1",
+    })).rejects.toMatchObject({ code: "retailer_delivery_city_required" });
+    expect(prisma.retailer.create).not.toHaveBeenCalled();
+  });
 
   it("creates one canonical retailer assigned to the proposer", async () => {
     const prisma = fakePrisma();

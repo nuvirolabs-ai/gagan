@@ -1,8 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { Prisma } from "@prisma/client";
-import { asJson, CommercialError, commercialRouting, snapshot as commercialSnapshot, normalizedLines } from "../modules/commercial/service";
+import { asJson, CommercialError, commercialRouting, snapshot as commercialSnapshot, normalizedLines, usesCompanyRouting } from "../modules/commercial/service";
 import { companyOrderSummary, CompanySalesOrderError, createCompanySalesOrders, promotionOrderItem } from "../modules/orders/companySalesOrders";
-import { configuredRoutingClass } from "../modules/commercial/routing";
 import { assessOrder, CreditDecision } from "../modules/credit/engine";
 import { ReasonCode } from "../modules/credit/reasonCodes";
 import { CreditPolicy } from "../modules/credit/policy";
@@ -241,7 +240,7 @@ export async function createOrderForRetailer(
     // travel through the backend-authoritative quote path. Never let a direct
     // legacy case-price request bypass routing or create an order that cannot
     // later be invoiced safely.
-    if (!accepted && variants.some(v => v.sellingEntity !== null || configuredRoutingClass(v) !== null || v.gstPendingOrderAllowed)) {
+    if (!accepted && variants.some(v => usesCompanyRouting(v) || v.gstPendingOrderAllowed)) {
       return {ok:false,status:409,body:{error:"commercial_quote_required"}};
     }
     let routing: ReturnType<typeof commercialRouting> = undefined;
